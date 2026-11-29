@@ -73,7 +73,7 @@ class SubscriptionControllerTest {
 
     @Test
     void choosesAPlanAndAnswersCreatedWithTheLocation() throws Exception {
-        when(billingService.chooseSubscription(OWNER_ID, BUILDING_ID, "MONTHLY")).thenReturn(WebFixtures.pending());
+        when(billingService.chooseSubscription(WebFixtures.ADMINISTRATOR, BUILDING_ID, "MONTHLY")).thenReturn(WebFixtures.pending());
 
         choose(chooseJson(BUILDING_ID.toString(), "MONTHLY"))
                 .andExpect(status().isCreated())
@@ -105,7 +105,7 @@ class SubscriptionControllerTest {
 
     @Test
     void anUnknownPlanIsNotFound() throws Exception {
-        when(billingService.chooseSubscription(OWNER_ID, BUILDING_ID, "WEEKLY")).thenThrow(new PlanNotFoundException());
+        when(billingService.chooseSubscription(WebFixtures.ADMINISTRATOR, BUILDING_ID, "WEEKLY")).thenThrow(new PlanNotFoundException());
 
         choose(chooseJson(BUILDING_ID.toString(), "WEEKLY"))
                 .andExpect(status().isNotFound())
@@ -115,7 +115,7 @@ class SubscriptionControllerTest {
 
     @Test
     void aBuildingWithAnOpenSubscriptionConflicts() throws Exception {
-        when(billingService.chooseSubscription(OWNER_ID, BUILDING_ID, "MONTHLY"))
+        when(billingService.chooseSubscription(WebFixtures.ADMINISTRATOR, BUILDING_ID, "MONTHLY"))
                 .thenThrow(new BuildingAlreadySubscribedException());
 
         choose(chooseJson(BUILDING_ID.toString(), "MONTHLY"))

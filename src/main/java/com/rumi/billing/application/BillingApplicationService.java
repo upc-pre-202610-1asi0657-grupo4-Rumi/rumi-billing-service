@@ -43,12 +43,17 @@ public class BillingApplicationService {
     }
 
     /**
-     * Creates the subscription of the building as {@code PENDING_PAYMENT}. A building with a subscription pending
+     * Creates the subscription of the building as {@code PENDING_PAYMENT}, if the building is in the token of the
+     * administrator (X-Building-Id); otherwise {@link BuildingAccessDeniedException}. A building with a subscription pending
      * payment or still active cannot choose again; an active one whose expiry has passed is stored as
      * {@code EXPIRED} first, and the building may then choose.
      */
     @Transactional
-    public Subscription chooseSubscription(UUID ownerId, UUID buildingId, String planCode) {
+    public Subscription chooseSubscription(AdministratorContext administrator, UUID buildingId, String planCode) {
+        if (!administrator.administers(buildingId)) {
+            throw new BuildingAccessDeniedException();
+        }
+        UUID ownerId = administrator.userId();
         Plan plan = planRepository.findByCode(planCode).orElseThrow(PlanNotFoundException::new);
         Instant now = clock.instant();
         Optional<Subscription> open = subscriptionRepository.findOpenByBuildingIdForUpdate(buildingId);

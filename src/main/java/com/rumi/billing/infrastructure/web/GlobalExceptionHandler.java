@@ -1,5 +1,6 @@
 package com.rumi.billing.infrastructure.web;
 
+import com.rumi.billing.application.BuildingAccessDeniedException;
 import com.rumi.billing.application.BuildingAlreadySubscribedException;
 import com.rumi.billing.application.CheckoutMismatchException;
 import com.rumi.billing.application.PlanNotFoundException;
@@ -51,6 +52,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(MissingUserIdException.class)
     public ProblemDetail handleMissingUserId(MissingUserIdException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, exception.getMessage());
+    }
+
+    @ExceptionHandler(BuildingAccessDeniedException.class)
+    public ProblemDetail handleBuildingAccessDenied(BuildingAccessDeniedException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, exception.getMessage());
     }
 
     @ExceptionHandler(NotAdministratorException.class)

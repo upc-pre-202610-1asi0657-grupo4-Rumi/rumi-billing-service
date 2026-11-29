@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static com.rumi.billing.domain.model.BillingFixtures.MONTHLY;
@@ -27,6 +28,7 @@ class BillingApplicationServiceTest {
     private static final Instant NOW = Instant.parse("2026-01-31T15:00:00Z");
     private static final UUID OWNER_ID = UUID.fromString("7d3c5b1e-2f4a-4c8e-9b6d-1a2b3c4d5e6f");
     private static final UUID BUILDING_ID = UUID.fromString("3f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b");
+    private static final AdministratorContext ADMINISTRATOR = new AdministratorContext(OWNER_ID, Set.of(BUILDING_ID));
 
     private final InMemorySubscriptionRepository subscriptions = new InMemorySubscriptionRepository();
     private final MutableClock clock = new MutableClock(NOW);
@@ -44,7 +46,7 @@ class BillingApplicationServiceTest {
 
     @Test
     void choosingAPlanStoresASubscriptionPendingPayment() {
-        Subscription subscription = service.chooseSubscription(OWNER_ID, BUILDING_ID, "MONTHLY");
+        Subscription subscription = service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "MONTHLY");
 
         Subscription stored = subscriptions.stored(subscription.getId());
         assertThat(stored.getOwnerId()).isEqualTo(OWNER_ID);
@@ -55,38 +57,48 @@ class BillingApplicationServiceTest {
     }
 
     @Test
+    void aBuildingThatIsNotInTheTokenOfTheAdministratorCannotChooseAPlan() {
+        AdministratorContext ofAnotherBuilding = new AdministratorContext(OWNER_ID, Set.of(UUID.randomUUID()));
+
+        assertThatThrownBy(() -> service.chooseSubscription(ofAnotherBuilding, BUILDING_ID, "MONTHLY"))
+                .isInstanceOf(BuildingAccessDeniedException.class)
+                .hasMessage(BuildingAccessDeniedException.MESSAGE);
+        assertThat(subscriptions.findOpenByBuildingIdForUpdate(BUILDING_ID)).isEmpty();
+    }
+
+    @Test
     void anUnknownPlanIsNotFound() {
-        assertThatThrownBy(() -> service.chooseSubscription(OWNER_ID, BUILDING_ID, "WEEKLY"))
+        assertThatThrownBy(() -> service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "WEEKLY"))
                 .isInstanceOf(PlanNotFoundException.class)
                 .hasMessage(PlanNotFoundException.MESSAGE);
     }
 
     @Test
     void aBuildingWithASubscriptionPendingPaymentCannotChooseAgain() {
-        service.chooseSubscription(OWNER_ID, BUILDING_ID, "MONTHLY");
+        service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "MONTHLY");
 
-        assertThatThrownBy(() -> service.chooseSubscription(OWNER_ID, BUILDING_ID, "ANNUAL"))
+        assertThatThrownBy(() -> service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "ANNUAL"))
                 .isInstanceOf(BuildingAlreadySubscribedException.class)
                 .hasMessage(BuildingAlreadySubscribedException.MESSAGE);
     }
 
     @Test
     void aBuildingWithACurrentActiveSubscriptionCannotChooseAgain() {
-        Subscription subscription = service.chooseSubscription(OWNER_ID, BUILDING_ID, "MONTHLY");
+        Subscription subscription = service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "MONTHLY");
         pay(subscription.getId());
         clock.advance(Duration.ofDays(27));
 
-        assertThatThrownBy(() -> service.chooseSubscription(OWNER_ID, BUILDING_ID, "ANNUAL"))
+        assertThatThrownBy(() -> service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "ANNUAL"))
                 .isInstanceOf(BuildingAlreadySubscribedException.class);
     }
 
     @Test
     void choosingAPlanForABuildingWhoseSubscriptionHasExpiredStoresItAsExpiredAndCreatesANewOne() {
-        Subscription first = service.chooseSubscription(OWNER_ID, BUILDING_ID, "MONTHLY");
+        Subscription first = service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "MONTHLY");
         pay(first.getId());
         clock.setInstant(Instant.parse("2026-02-28T15:00:00Z"));
 
-        Subscription second = service.chooseSubscription(OWNER_ID, BUILDING_ID, "ANNUAL");
+        Subscription second = service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "ANNUAL");
 
         assertThat(subscriptions.stored(first.getId()).getStatus()).isEqualTo(SubscriptionStatus.EXPIRED);
         assertThat(subscriptions.stored(second.getId()).getStatus()).isEqualTo(SubscriptionStatus.PENDING_PAYMENT);
@@ -95,7 +107,7 @@ class BillingApplicationServiceTest {
 
     @Test
     void readsTheSubscriptionOfItsOwnerOnly() {
-        Subscription subscription = service.chooseSubscription(OWNER_ID, BUILDING_ID, "MONTHLY");
+        Subscription subscription = service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "MONTHLY");
 
         assertThat(service.getSubscription(OWNER_ID, subscription.getId()).status())
                 .isEqualTo(SubscriptionStatus.PENDING_PAYMENT);
@@ -108,7 +120,7 @@ class BillingApplicationServiceTest {
 
     @Test
     void reportsAnActiveSubscriptionPastItsExpiryAsExpiredWithoutStoringIt() {
-        Subscription subscription = service.chooseSubscription(OWNER_ID, BUILDING_ID, "MONTHLY");
+        Subscription subscription = service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "MONTHLY");
         pay(subscription.getId());
         clock.setInstant(Instant.parse("2026-03-01T00:00:00Z"));
 
@@ -120,7 +132,7 @@ class BillingApplicationServiceTest {
 
     @Test
     void listsThePaymentsNewestFirstForTheOwnerOnly() {
-        Subscription subscription = service.chooseSubscription(OWNER_ID, BUILDING_ID, "MONTHLY");
+        Subscription subscription = service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "MONTHLY");
         pay(subscription.getId());
         clock.advance(Duration.ofDays(1));
         pay(subscription.getId());

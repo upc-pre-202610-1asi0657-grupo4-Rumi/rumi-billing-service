@@ -1,5 +1,6 @@
 package com.rumi.billing.infrastructure.web;
 
+import com.rumi.billing.application.AdministratorContext;
 import com.rumi.billing.domain.model.BillingFixtures;
 import com.rumi.billing.domain.model.PaymentProvider;
 import com.rumi.billing.domain.model.Payment;
@@ -10,6 +11,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 final class WebFixtures {
@@ -17,6 +19,7 @@ final class WebFixtures {
     static final UUID OWNER_ID = BillingFixtures.OWNER_ID;
     static final UUID BUILDING_ID = BillingFixtures.BUILDING_ID;
     static final UUID SUBSCRIPTION_ID = BillingFixtures.SUBSCRIPTION_ID;
+    static final AdministratorContext ADMINISTRATOR = new AdministratorContext(OWNER_ID, Set.of(BUILDING_ID));
     static final UUID PAYMENT_ID = UUID.fromString("1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f");
     static final Instant CREATED_AT = Instant.parse("2026-11-21T15:00:00Z");
     static final Instant PAID_AT = Instant.parse("2026-11-21T15:05:00Z");
@@ -25,7 +28,8 @@ final class WebFixtures {
     }
 
     static MockHttpServletRequestBuilder asAdministrator(MockHttpServletRequestBuilder request) {
-        return request.header("X-User-Id", OWNER_ID.toString()).header("X-Role", "ADMINISTRATOR");
+        return request.header("X-User-Id", OWNER_ID.toString()).header("X-Role", "ADMINISTRATOR")
+                .header("X-Building-Id", BUILDING_ID.toString());
     }
 
     static Subscription pending() {
