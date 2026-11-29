@@ -39,8 +39,9 @@ rumi:
       access-token: ${MERCADOPAGO_ACCESS_TOKEN:}
       # sandbox (sandbox_init_point) or production (init_point).
       checkout-url: ${MERCADOPAGO_CHECKOUT_URL:sandbox}
-      # Send the buyer back at once after an approved payment.
-      auto-return: ${MERCADOPAGO_AUTO_RETURN:true}
+      # Send the buyer back at once after an approved payment. true or false wins; not set (or empty), it is on only
+      # when frontend-base-url is a public HTTPS URL: Mercado Pago rejects localhost with auto_return.
+      auto-return: ${MERCADOPAGO_AUTO_RETURN:}
       statement-descriptor: RUMI
       connect-timeout: 3s
       read-timeout: 10s

@@ -19,9 +19,13 @@ import java.util.UUID;
 
 /**
  * Manual check against the sandbox of Mercado Pago, skipped unless MP_CHECK_ACCESS_TOKEN is set (test credentials
- * only). It creates ONE real preference with the same body as MercadoPagoPaymentGateway, with http://localhost back
- * URLs and auto_return, and prints only the HTTP status, the preference id, the host of the checkout URL and whether
- * auto_return was accepted. It never prints the token, and nothing is paid.
+ * only). It creates ONE real preference with the same body as MercadoPagoPaymentGateway for an http://localhost
+ * frontend, with auto_return as Billing decides it (MP_CHECK_AUTO_RETURN=true|false forces it, like
+ * MERCADOPAGO_AUTO_RETURN), and prints only the HTTP status, the preference id, the host of the checkout URL and
+ * whether auto_return was sent and accepted. It never prints the token, and nothing is paid.
+ * <p>
+ * Result on 2026-11-29: with auto_return and http://localhost back URLs, Mercado Pago answers
+ * {@code 400 invalid_auto_return}.
  *
  * <pre>
  * MP_CHECK_ACCESS_TOKEN=&lt;test access token&gt; ./mvnw -q test -Dtest=MercadoPagoSandboxCheck \
@@ -35,8 +39,12 @@ class MercadoPagoSandboxCheck {
     void createsOnePreferenceInTheSandbox() throws Exception {
         String token = System.getenv("MP_CHECK_ACCESS_TOKEN").trim();
         ObjectMapper objectMapper = new ObjectMapper();
-        PaymentsProperties.MercadoPago settings =
-                new PaymentsProperties.MercadoPago(token, null, "sandbox", true, null, null, null);
+        String forced = System.getenv("MP_CHECK_AUTO_RETURN");
+        PaymentsProperties properties = new PaymentsProperties("mercadopago", "http://localhost:4200", null,
+                new PaymentsProperties.MercadoPago(token, null, "sandbox",
+                        forced == null || forced.isBlank() ? null : Boolean.valueOf(forced.trim()),
+                        null, null, null));
+        PaymentsProperties.MercadoPago settings = properties.mercadopago().withAutoReturn(properties.autoReturn());
         UUID checkoutId = UUID.randomUUID();
         String body = new MercadoPagoPaymentGateway(settings, objectMapper).preference(new CheckoutRequest(checkoutId,
                 "MONTHLY", "Rumi · Plan mensual (sandbox check)", new Money(new BigDecimal("199.00"), "PEN"),
@@ -54,16 +62,21 @@ class MercadoPagoSandboxCheck {
 
         JsonNode answer = objectMapper.readTree(response.body());
         System.out.println("Mercado Pago sandbox check: HTTP " + response.statusCode());
+        System.out.println("  auto_return sent: " + settings.autoReturn());
         if (response.statusCode() / 100 == 2) {
             System.out.println("  preference_id: " + answer.path("id").asText());
             System.out.println("  checkoutUrl host (sandbox_init_point): "
                     + URI.create(answer.path("sandbox_init_point").asText()).getHost());
             System.out.println("  init_point host: " + URI.create(answer.path("init_point").asText()).getHost());
-            System.out.println("  auto_return with http://localhost back_urls: accepted (stored as '"
-                    + answer.path("auto_return").asText() + "')");
+            if (settings.autoReturn()) {
+                System.out.println("  auto_return with http://localhost back_urls: accepted (stored as '"
+                        + answer.path("auto_return").asText() + "')");
+            }
         } else {
             System.out.println("  error: " + answer.path("error").asText() + " - " + answer.path("message").asText());
-            System.out.println("  auto_return with http://localhost back_urls: not accepted in this request");
+            if (settings.autoReturn()) {
+                System.out.println("  auto_return with http://localhost back_urls: not accepted in this request");
+            }
         }
     }
 }

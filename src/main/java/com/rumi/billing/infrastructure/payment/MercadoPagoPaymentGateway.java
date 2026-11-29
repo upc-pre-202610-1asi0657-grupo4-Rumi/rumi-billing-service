@@ -136,7 +136,7 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
         backUrls.put("success", request.returnUrl());
         backUrls.put("failure", request.returnUrl());
         backUrls.put("pending", request.returnUrl());
-        if (settings.autoReturn()) {
+        if (Boolean.TRUE.equals(settings.autoReturn())) {
             root.put("auto_return", "approved");
         }
         root.put("statement_descriptor", settings.statementDescriptor());

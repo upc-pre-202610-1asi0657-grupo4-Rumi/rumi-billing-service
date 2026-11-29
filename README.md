@@ -202,8 +202,19 @@ local stub. 401, 403 and 400 from Mercado Pago are answered `502` (misconfigured
 | `PAYMENTS_PROVIDER` | `fake` | `fake` or `mercadopago` |
 | `MERCADOPAGO_ACCESS_TOKEN` | empty | Access token of the seller (test credentials for the demo); **required** with `mercadopago`, the service does not start without it |
 | `MERCADOPAGO_CHECKOUT_URL` | `sandbox` | `sandbox` returns `sandbox_init_point`, `production` returns `init_point` |
-| `MERCADOPAGO_AUTO_RETURN` | `true` | Sends the buyer back to the frontend at once after an approved payment |
+| `MERCADOPAGO_AUTO_RETURN` | not set | `true` or `false` wins. Not set (or empty): on only when `FRONTEND_BASE_URL` is a public HTTPS URL (see below) |
 | `FRONTEND_BASE_URL` | `http://localhost:4200` | Base of the return URL `/building/<id>/billing/result` |
+
+**auto_return and localhost.** With `auto_return` Mercado Pago sends the buyer back to the frontend at once after an
+approved payment, but it does not accept a local back URL: checked in the sandbox on 2026-11-29, a preference with
+`auto_return` and `http://localhost:4200/...` back URLs answers `400 invalid_auto_return` ("back_url.success must be
+defined"), which Billing would turn into a `502` for every checkout; the same preference without `auto_return` is created
+(`201`, checkout on `sandbox.mercadopago.com.pe`). So when `MERCADOPAGO_AUTO_RETURN` is not set,
+Billing turns `auto_return` off unless `FRONTEND_BASE_URL` is `https` with a public host (not `localhost`,
+`*.localhost`, `*.local`, loopback or private IPs) and logs a `WARN` at startup (without the URL or the token). The
+buyer then comes back with the "Volver al sitio" button of the checkout page, to the same return URL. To keep
+`auto_return` in the demo, expose the frontend on a public HTTPS URL (for example a tunnel) and set
+`FRONTEND_BASE_URL` to it.
 
 **The access token goes only in the environment** (`deploy/.env`, which is not versioned); never in the code, in
 `application.yml` or in `.env.example`. `MERCADOPAGO_PUBLIC_KEY` is **not** used by Billing: Checkout Pro by redirect
@@ -224,6 +235,11 @@ does not need it. It is only for Mercado Pago Bricks or the JavaScript SDK in th
   outcome: `APRO` approved, `OTHE` rejected, `CONT` pending (others in the documentation). Then confirm the
   `payment_id` of the return URL.
 - **Yape stays pending in the sandbox** (it needs a test flow of its own; backlog).
+- One preference against the sandbox, without paying anything (test credentials only; prints the HTTP status, the
+  preference id and the host of the checkout URL, never the token):
+  `MP_CHECK_ACCESS_TOKEN=<test token> ./mvnw -q test -Dtest=MercadoPagoSandboxCheck -Dsurefire.failIfNoSpecifiedTests=false`
+  (`MP_CHECK_AUTO_RETURN=true|false` forces `auto_return`; by default it is decided as for an `http://localhost`
+  frontend, that is, off).
 
 ### Signed webhook (designed, not implemented)
 
