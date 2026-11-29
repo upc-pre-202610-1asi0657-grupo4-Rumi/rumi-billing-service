@@ -181,10 +181,12 @@ class SubscriptionControllerTest {
                 .andExpect(jsonPath("$[0].amount").value(199.00))
                 .andExpect(jsonPath("$[0].currency").value("PEN"))
                 .andExpect(jsonPath("$[0].status").value("APPROVED"))
-                .andExpect(jsonPath("$[0].cardBrand").value("VISA"))
-                .andExpect(jsonPath("$[0].cardLast4").value("1111"))
+                .andExpect(jsonPath("$[0].provider").value("MERCADOPAGO"))
+                .andExpect(jsonPath("$[0].providerPaymentId").value("1325438765"))
+                .andExpect(jsonPath("$[0].paymentMethod").value("visa"))
                 .andExpect(jsonPath("$[0].paidAt").value("2026-11-21T15:05:00Z"))
-                .andExpect(jsonPath("$[0].gatewayReference").doesNotExist())
+                .andExpect(jsonPath("$[0].cardBrand").doesNotExist())
+                .andExpect(jsonPath("$[0].cardLast4").doesNotExist())
                 .andExpect(jsonPath("$[1].status").value("REJECTED"));
     }
 

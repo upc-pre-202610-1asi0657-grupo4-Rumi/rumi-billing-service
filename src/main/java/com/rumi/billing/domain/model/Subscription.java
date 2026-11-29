@@ -13,8 +13,10 @@ import java.util.UUID;
  * <p>
  * Choosing a plan creates it as {@code PENDING_PAYMENT} (US05). An approved payment starts it, renews it from the
  * current expiry while it is active, or restarts it from now once it has expired (US24). A rejected payment is only
- * recorded. There is no scheduler yet: an {@code ACTIVE} subscription whose expiry has passed is reported as
- * {@code EXPIRED} by {@link #statusAt(Instant)} and stored as such by {@link #expireIfDue(Instant)}.
+ * recorded. The amount of a payment is checked against its checkout (the price of the plan when the checkout was
+ * created) before it reaches this class. There is no scheduler yet: an {@code ACTIVE} subscription whose expiry has
+ * passed is reported as {@code EXPIRED} by {@link #statusAt(Instant)} and stored as such by
+ * {@link #expireIfDue(Instant)}.
  */
 public final class Subscription {
 
@@ -90,9 +92,6 @@ public final class Subscription {
         requireOwnPayment(payment);
         if (!payment.isApproved()) {
             throw new IllegalArgumentException("The payment is not approved");
-        }
-        if (!payment.getAmount().equals(plan.getPrice())) {
-            throw new IllegalArgumentException("The payment amount must be the price of the plan");
         }
         requirePayable(now);
         BillingCycle cycle = plan.getBillingCycle();

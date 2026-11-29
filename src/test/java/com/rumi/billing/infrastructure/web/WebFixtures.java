@@ -1,7 +1,7 @@
 package com.rumi.billing.infrastructure.web;
 
 import com.rumi.billing.domain.model.BillingFixtures;
-import com.rumi.billing.domain.model.CardBrand;
+import com.rumi.billing.domain.model.PaymentProvider;
 import com.rumi.billing.domain.model.Payment;
 import com.rumi.billing.domain.model.PaymentStatus;
 import com.rumi.billing.domain.model.Subscription;
@@ -34,8 +34,9 @@ final class WebFixtures {
     }
 
     static Payment payment(PaymentStatus status) {
-        return new Payment(PAYMENT_ID, SUBSCRIPTION_ID, BillingFixtures.MONTHLY.getPrice(), status, CardBrand.VISA,
-                "1111", "sim_3b0c1f8e-2a4d-4b6e-9c8f-7a6b5c4d3e2f", null, PAID_AT);
+        return new Payment(PAYMENT_ID, SUBSCRIPTION_ID, BillingFixtures.MONTHLY.getPrice(), status,
+                PaymentProvider.MERCADOPAGO, status == PaymentStatus.APPROVED ? "1325438765" : "1325438766", "visa",
+                PAID_AT);
     }
 
     static Subscription active() {

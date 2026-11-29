@@ -1,6 +1,7 @@
 package com.rumi.billing.domain.repository;
 
 import com.rumi.billing.domain.model.Payment;
+import com.rumi.billing.domain.model.PaymentProvider;
 import com.rumi.billing.domain.model.Subscription;
 
 import java.util.Optional;
@@ -25,11 +26,14 @@ public interface SubscriptionRepository {
      */
     Optional<Subscription> findOpenByBuildingIdForUpdate(UUID buildingId);
 
-    Optional<Payment> findPaymentByIdempotencyKey(String idempotencyKey);
+    /**
+     * The payment already stored for a payment of the provider, if any: a payment of the provider is stored once.
+     */
+    Optional<Payment> findPayment(PaymentProvider provider, String providerPaymentId);
 
     /**
      * Saves the subscription and inserts its new payments. It writes at once, so that a second open subscription for
-     * the same building or a repeated idempotency key fails here, on the unique indexes.
+     * the same building or a payment of the provider stored twice fails here, on the unique indexes.
      */
     Subscription save(Subscription subscription);
 }

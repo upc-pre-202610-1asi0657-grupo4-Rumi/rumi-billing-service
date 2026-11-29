@@ -29,7 +29,7 @@ public class CurrentAdministratorIdArgumentResolver implements HandlerMethodArgu
         return userId;
     }
 
-    private static UUID userId(String header) {
+    static UUID userId(String header) {
         if (header == null || header.isBlank()) {
             throw new MissingUserIdException();
         }

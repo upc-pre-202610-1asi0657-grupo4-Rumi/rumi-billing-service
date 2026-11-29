@@ -27,18 +27,35 @@ CREATE UNIQUE INDEX uq_subscriptions_open_building ON subscriptions (building_id
     WHERE status IN ('PENDING_PAYMENT', 'ACTIVE');
 CREATE INDEX idx_subscriptions_owner ON subscriptions (owner_id);
 
--- Card data is never stored: only the brand and the last four digits.
+-- Checkout pages created at the payment provider (Mercado Pago Checkout Pro). The id is the external reference sent
+-- to the provider; amount is the price of the plan when the page was created, which the confirmation checks.
+CREATE TABLE checkouts (
+    id              uuid          PRIMARY KEY,
+    subscription_id uuid          NOT NULL REFERENCES subscriptions (id),
+    provider        varchar(15)   NOT NULL CHECK (provider IN ('FAKE', 'MERCADOPAGO')),
+    preference_id   varchar(100)  NOT NULL,
+    checkout_url    varchar(500)  NOT NULL,
+    amount          numeric(10,2) NOT NULL,
+    currency        char(3)       NOT NULL,
+    status          varchar(10)   NOT NULL CHECK (status IN ('OPEN', 'PAID')),
+    created_at      timestamp     NOT NULL,
+    expires_at      timestamp     NOT NULL
+);
+CREATE INDEX idx_checkouts_subscription ON checkouts (subscription_id, created_at DESC);
+
+-- Payments confirmed by the provider. Billing never receives card data: the buyer pays on the page of the provider.
+-- A payment of the provider is stored once (unique per provider), which makes the confirmation idempotent.
 CREATE TABLE payments (
-    id                uuid          PRIMARY KEY,
-    subscription_id   uuid          NOT NULL REFERENCES subscriptions (id),
-    amount            numeric(10,2) NOT NULL,
-    currency          char(3)       NOT NULL,
-    status            varchar(10)   NOT NULL CHECK (status IN ('APPROVED', 'REJECTED')),
-    card_brand        varchar(12)   NOT NULL,
-    card_last4        char(4)       NOT NULL,
-    gateway_reference varchar(64)   NOT NULL,
-    idempotency_key   varchar(64)   UNIQUE,
-    created_at        timestamp     NOT NULL
+    id                  uuid          PRIMARY KEY,
+    subscription_id     uuid          NOT NULL REFERENCES subscriptions (id),
+    amount              numeric(10,2) NOT NULL,
+    currency            char(3)       NOT NULL,
+    status              varchar(10)   NOT NULL CHECK (status IN ('APPROVED', 'REJECTED')),
+    provider            varchar(15)   NOT NULL CHECK (provider IN ('FAKE', 'MERCADOPAGO')),
+    provider_payment_id varchar(64)   NOT NULL,
+    payment_method      varchar(30),
+    created_at          timestamp     NOT NULL,
+    UNIQUE (provider, provider_payment_id)
 );
 CREATE INDEX idx_payments_subscription ON payments (subscription_id, created_at DESC);
 

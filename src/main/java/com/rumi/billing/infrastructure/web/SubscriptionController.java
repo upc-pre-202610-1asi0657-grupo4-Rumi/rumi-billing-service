@@ -78,7 +78,8 @@ public class SubscriptionController {
 
     @Operation(summary = "Choose a plan for a building",
             description = "US05. Creates the subscription of the building as PENDING_PAYMENT; an approved payment "
-                    + "(POST /api/v1/payments) activates it. A building can have only one subscription that is "
+                    + "(Checkout Pro, POST /api/v1/subscriptions/{id}/checkout) activates it. A building can have "
+                    + "only one subscription that is "
                     + "pending payment or active; an active one past its expiry is closed as EXPIRED and the "
                     + "building may choose again. The building is not checked against the Building service yet."
                     + GATEWAY_NOTE)

@@ -1,55 +1,65 @@
 @US24
-Feature: Online payment
+Feature: Online payment with Mercado Pago Checkout Pro
   As the administrator of a building
   I want to pay my subscription online (US24 Pago en línea de la suscripción)
-  So that it is activated or renewed without paperwork
+  So that it is activated or renewed without paperwork, and my card is only seen by Mercado Pago
 
   Background:
     Given the administrator "Ana" is signed in through the gateway
     And the time is "2026-03-10T12:00:00Z"
     And "Ana" chose the plan "MONTHLY" for the building "Torre Lima"
 
-  Scenario: A valid card activates the subscription for one month
-    When "Ana" pays the subscription with the card "4111111111111111"
+  Scenario: The checkout charges the price of the plan and returns to the billing page of the building
+    When "Ana" opens the checkout of the subscription
     Then the response status is 201
-    And the payment is "APPROVED" with a "VISA" card ending in "1111"
-    And the response does not contain the card
-    And the subscription is "ACTIVE" until "2026-04-10T12:00:00Z"
+    And the checkout charges "199.00" PEN and returns to the billing page of the building "Torre Lima"
+
+  Scenario: An approved payment activates the subscription for one month
+    When "Ana" opens the checkout of the subscription
+    And "Ana" comes back from the checkout and confirms the payment
+    Then the response status is 200
+    And the confirmation is "APPROVED" and the subscription is "ACTIVE" until "2026-04-10T12:00:00Z"
+    And the response has no card data
+
+  Scenario: The same payment confirmed twice renews the subscription once
+    Given "Ana" paid the subscription through the checkout
+    When "Ana" comes back from the checkout and confirms the payment
+    Then the response status is 200
+    And the confirmation is "APPROVED" and the subscription is "ACTIVE" until "2026-04-10T12:00:00Z"
+    And the subscription has 1 payment
 
   Scenario: A second payment renews the subscription from its current expiry
-    Given "Ana" paid the subscription with the card "4111111111111111"
+    Given "Ana" paid the subscription through the checkout
     And 10 days have passed
-    When "Ana" pays the subscription with the card "5500000000000004"
-    Then the response status is 201
-    And the payment is "APPROVED" with a "MASTERCARD" card ending in "0004"
-    And the subscription is "ACTIVE" until "2026-05-10T12:00:00Z"
-
-  Scenario: A declined card is answered with 402 and the subscription stays pending payment
-    When "Ana" pays the subscription with the card "4000000000000002"
-    Then the response status is 402
-    And the response is a problem detail with the message "The payment was declined."
-    And the decline reason is "INSUFFICIENT_FUNDS"
-    And the response does not contain the card
-    And the subscription is "PENDING_PAYMENT"
-
-  Scenario: An invalid card number is a bad request
-    When "Ana" pays the subscription with the card "4111111111111112"
-    Then the response status is 400
-    And the response is a problem detail with the message "Card number is not valid"
-    And the response does not contain the card
-    And the subscription is "PENDING_PAYMENT"
-
-  Scenario: The same Idempotency-Key sent twice charges once
-    When "Ana" pays the subscription with the card "4111111111111111" and the idempotency key "order-0001"
-    Then the response status is 201
-    When "Ana" pays the subscription with the card "4111111111111111" and the idempotency key "order-0001"
+    When "Ana" opens the checkout of the subscription
+    And "Ana" comes back from the checkout and confirms the payment
     Then the response status is 200
+    And the confirmation is "APPROVED" and the subscription is "ACTIVE" until "2026-05-10T12:00:00Z"
+
+  Scenario: A payment rejected at the provider is recorded and the subscription stays pending
+    When "Ana" opens the checkout of the subscription
+    And "Ana" comes back with a payment "rejected" at the provider
+    Then the response status is 200
+    And the confirmation is "REJECTED" and the subscription is "PENDING_PAYMENT"
     And the subscription has 1 payment
-    And the subscription is "ACTIVE" until "2026-04-10T12:00:00Z"
+
+  Scenario: A payment still pending at the provider is not stored
+    When "Ana" opens the checkout of the subscription
+    And "Ana" comes back with a payment "pending" at the provider
+    Then the response status is 202
+    And the confirmation is "PENDING" and the subscription is "PENDING_PAYMENT"
+    And the subscription has 0 payments
+
+  Scenario: Another administrator cannot pay the subscription
+    Given the administrator "Rosa" is signed in through the gateway
+    When "Rosa" opens the checkout of the subscription
+    Then the response status is 404
+    And the response is a problem detail with the message "The subscription does not exist."
 
   Scenario: Paying an expired subscription reactivates it from now
-    Given "Ana" paid the subscription with the card "4111111111111111"
+    Given "Ana" paid the subscription through the checkout
     And 40 days have passed
-    When "Ana" pays the subscription with the card "4111111111111111"
-    Then the response status is 201
-    And the subscription is "ACTIVE" until "2026-05-19T12:00:00Z"
+    When "Ana" opens the checkout of the subscription
+    And "Ana" comes back from the checkout and confirms the payment
+    Then the response status is 200
+    And the confirmation is "APPROVED" and the subscription is "ACTIVE" until "2026-05-19T12:00:00Z"

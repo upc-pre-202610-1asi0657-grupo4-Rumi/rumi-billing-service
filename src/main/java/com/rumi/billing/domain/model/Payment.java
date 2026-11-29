@@ -6,47 +6,48 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * One payment attempt for a {@link Subscription}, which is its aggregate root (US24). Only the brand and the last four
- * digits of the card are kept; the card number, the CVV and the holder name never reach this class.
+ * One payment of a {@link Subscription}, which is its aggregate root (US24), as the provider confirmed it. Billing
+ * never receives card data: the buyer pays on the checkout page of the provider (Mercado Pago Checkout Pro), and this
+ * class keeps only the provider, its payment id (unique per provider, which makes the confirmation idempotent) and
+ * the payment method it reports ({@code visa}, {@code yape}...).
  */
 public final class Payment {
 
-    public static final int MAX_IDEMPOTENCY_KEY_LENGTH = 64;
-    public static final int MAX_GATEWAY_REFERENCE_LENGTH = 64;
+    public static final int MAX_PROVIDER_PAYMENT_ID_LENGTH = 64;
+    public static final int MAX_METHOD_LENGTH = 30;
 
     private final UUID id;
     private final UUID subscriptionId;
     private final Money amount;
     private final PaymentStatus status;
-    private final CardBrand cardBrand;
-    private final String cardLast4;
-    private final String gatewayReference;
-    private final String idempotencyKey;
+    private final PaymentProvider provider;
+    private final String providerPaymentId;
+    private final String method;
     private final Instant createdAt;
 
-    public Payment(UUID id, UUID subscriptionId, Money amount, PaymentStatus status, CardBrand cardBrand,
-                   String cardLast4, String gatewayReference, String idempotencyKey, Instant createdAt) {
+    public Payment(UUID id, UUID subscriptionId, Money amount, PaymentStatus status, PaymentProvider provider,
+                   String providerPaymentId, String method, Instant createdAt) {
         this.id = Objects.requireNonNull(id, "Payment id is required");
         this.subscriptionId = Objects.requireNonNull(subscriptionId, "Payment subscription id is required");
         this.amount = Objects.requireNonNull(amount, "Payment amount is required");
         this.status = Objects.requireNonNull(status, "Payment status is required");
-        this.cardBrand = Objects.requireNonNull(cardBrand, "Card brand is required");
-        this.cardLast4 = requireLast4(cardLast4);
-        this.gatewayReference = requireGatewayReference(gatewayReference);
-        this.idempotencyKey = requireIdempotencyKey(idempotencyKey);
+        this.provider = Objects.requireNonNull(provider, "Payment provider is required");
+        this.providerPaymentId = requireProviderPaymentId(providerPaymentId);
+        this.method = method == null || method.isBlank() ? null
+                : method.length() > MAX_METHOD_LENGTH ? method.substring(0, MAX_METHOD_LENGTH) : method;
         this.createdAt = Objects.requireNonNull(createdAt, "Payment time is required");
     }
 
-    public static Payment approved(UUID id, UUID subscriptionId, Money amount, CardBrand cardBrand, String cardLast4,
-                                   String gatewayReference, String idempotencyKey, Instant createdAt) {
-        return new Payment(id, subscriptionId, amount, PaymentStatus.APPROVED, cardBrand, cardLast4, gatewayReference,
-                idempotencyKey, createdAt);
+    public static Payment approved(UUID id, UUID subscriptionId, Money amount, PaymentProvider provider,
+                                   String providerPaymentId, String method, Instant createdAt) {
+        return new Payment(id, subscriptionId, amount, PaymentStatus.APPROVED, provider, providerPaymentId, method,
+                createdAt);
     }
 
-    public static Payment rejected(UUID id, UUID subscriptionId, Money amount, CardBrand cardBrand, String cardLast4,
-                                   String gatewayReference, String idempotencyKey, Instant createdAt) {
-        return new Payment(id, subscriptionId, amount, PaymentStatus.REJECTED, cardBrand, cardLast4, gatewayReference,
-                idempotencyKey, createdAt);
+    public static Payment rejected(UUID id, UUID subscriptionId, Money amount, PaymentProvider provider,
+                                   String providerPaymentId, String method, Instant createdAt) {
+        return new Payment(id, subscriptionId, amount, PaymentStatus.REJECTED, provider, providerPaymentId, method,
+                createdAt);
     }
 
     public boolean isApproved() {
@@ -69,20 +70,16 @@ public final class Payment {
         return status;
     }
 
-    public CardBrand getCardBrand() {
-        return cardBrand;
+    public PaymentProvider getProvider() {
+        return provider;
     }
 
-    public String getCardLast4() {
-        return cardLast4;
+    public String getProviderPaymentId() {
+        return providerPaymentId;
     }
 
-    public String getGatewayReference() {
-        return gatewayReference;
-    }
-
-    public Optional<String> getIdempotencyKey() {
-        return Optional.ofNullable(idempotencyKey);
+    public Optional<String> getMethod() {
+        return Optional.ofNullable(method);
     }
 
     public Instant getCreatedAt() {
@@ -91,32 +88,18 @@ public final class Payment {
 
     @Override
     public String toString() {
-        return "Payment[id=" + id + ", subscriptionId=" + subscriptionId + ", status=" + status + "]";
+        return "Payment[id=" + id + ", subscriptionId=" + subscriptionId + ", status=" + status + ", provider="
+                + provider + ", providerPaymentId=" + providerPaymentId + "]";
     }
 
-    private static String requireLast4(String cardLast4) {
-        if (cardLast4 == null || !cardLast4.matches("\\d{4}")) {
-            throw new IllegalArgumentException("Card last digits must be exactly 4 digits");
+    private static String requireProviderPaymentId(String providerPaymentId) {
+        if (providerPaymentId == null || providerPaymentId.isBlank()) {
+            throw new IllegalArgumentException("Provider payment id is required");
         }
-        return cardLast4;
-    }
-
-    private static String requireGatewayReference(String gatewayReference) {
-        if (gatewayReference == null || gatewayReference.isBlank()) {
-            throw new IllegalArgumentException("Gateway reference is required");
-        }
-        if (gatewayReference.length() > MAX_GATEWAY_REFERENCE_LENGTH) {
+        if (providerPaymentId.length() > MAX_PROVIDER_PAYMENT_ID_LENGTH) {
             throw new IllegalArgumentException(
-                    "Gateway reference must have at most " + MAX_GATEWAY_REFERENCE_LENGTH + " characters");
+                    "Provider payment id must have at most " + MAX_PROVIDER_PAYMENT_ID_LENGTH + " characters");
         }
-        return gatewayReference;
-    }
-
-    private static String requireIdempotencyKey(String idempotencyKey) {
-        if (idempotencyKey != null && (idempotencyKey.isBlank() || idempotencyKey.length() > MAX_IDEMPOTENCY_KEY_LENGTH)) {
-            throw new IllegalArgumentException(
-                    "Idempotency key must have between 1 and " + MAX_IDEMPOTENCY_KEY_LENGTH + " characters");
-        }
-        return idempotencyKey;
+        return providerPaymentId;
     }
 }

@@ -36,6 +36,7 @@ public class SubscriptionSteps {
 
     @When("{string} chooses the plan {string} for the building {string}")
     public void choosesAPlan(String user, String planCode, String building) throws Exception {
+        state.administers(user, building);
         api.post(SUBSCRIPTIONS, Map.of("buildingId", state.building(building).toString(), "planCode", planCode),
                 state.headersOf(user));
         if (api.response().getStatus() == 201) {

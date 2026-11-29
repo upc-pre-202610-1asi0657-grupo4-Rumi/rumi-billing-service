@@ -1,6 +1,6 @@
 package com.rumi.billing.infrastructure.persistence;
 
-import com.rumi.billing.domain.model.CardBrand;
+import com.rumi.billing.domain.model.PaymentProvider;
 import com.rumi.billing.domain.model.PaymentStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -16,7 +16,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Row of a payment attempt. There is no column for the card number, the CVV or the holder name.
+ * Row of a payment confirmed by the provider. There is no card data: only the provider, its payment id (unique per
+ * provider) and the payment method it reports.
  */
 @Entity
 @Table(name = "payments")
@@ -40,18 +41,14 @@ public class PaymentJpaEntity {
     private PaymentStatus status;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "card_brand", nullable = false, length = 12)
-    private CardBrand cardBrand;
+    @Column(nullable = false, length = 15)
+    private PaymentProvider provider;
 
-    @JdbcTypeCode(SqlTypes.CHAR)
-    @Column(name = "card_last4", nullable = false, length = 4)
-    private String cardLast4;
+    @Column(name = "provider_payment_id", nullable = false, length = 64)
+    private String providerPaymentId;
 
-    @Column(name = "gateway_reference", nullable = false, length = 64)
-    private String gatewayReference;
-
-    @Column(name = "idempotency_key", unique = true, length = 64)
-    private String idempotencyKey;
+    @Column(name = "payment_method", length = 30)
+    private String paymentMethod;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
@@ -59,18 +56,18 @@ public class PaymentJpaEntity {
     protected PaymentJpaEntity() {
     }
 
+    @SuppressWarnings("java:S107")
     public PaymentJpaEntity(UUID id, UUID subscriptionId, BigDecimal amount, String currency, PaymentStatus status,
-                            CardBrand cardBrand, String cardLast4, String gatewayReference, String idempotencyKey,
+                            PaymentProvider provider, String providerPaymentId, String paymentMethod,
                             Instant createdAt) {
         this.id = id;
         this.subscriptionId = subscriptionId;
         this.amount = amount;
         this.currency = currency;
         this.status = status;
-        this.cardBrand = cardBrand;
-        this.cardLast4 = cardLast4;
-        this.gatewayReference = gatewayReference;
-        this.idempotencyKey = idempotencyKey;
+        this.provider = provider;
+        this.providerPaymentId = providerPaymentId;
+        this.paymentMethod = paymentMethod;
         this.createdAt = createdAt;
     }
 
@@ -94,20 +91,16 @@ public class PaymentJpaEntity {
         return status;
     }
 
-    public CardBrand getCardBrand() {
-        return cardBrand;
+    public PaymentProvider getProvider() {
+        return provider;
     }
 
-    public String getCardLast4() {
-        return cardLast4;
+    public String getProviderPaymentId() {
+        return providerPaymentId;
     }
 
-    public String getGatewayReference() {
-        return gatewayReference;
-    }
-
-    public String getIdempotencyKey() {
-        return idempotencyKey;
+    public String getPaymentMethod() {
+        return paymentMethod;
     }
 
     public Instant getCreatedAt() {
