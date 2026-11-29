@@ -73,7 +73,7 @@ class SubscriptionControllerTest {
 
     @Test
     void choosesAPlanAndAnswersCreatedWithTheLocation() throws Exception {
-        when(billingService.chooseSubscription(OWNER_ID, BUILDING_ID, "MONTHLY")).thenReturn(WebFixtures.pending());
+        when(billingService.chooseSubscription(WebFixtures.ADMINISTRATOR, BUILDING_ID, "MONTHLY")).thenReturn(WebFixtures.pending());
 
         choose(chooseJson(BUILDING_ID.toString(), "MONTHLY"))
                 .andExpect(status().isCreated())
@@ -105,7 +105,7 @@ class SubscriptionControllerTest {
 
     @Test
     void anUnknownPlanIsNotFound() throws Exception {
-        when(billingService.chooseSubscription(OWNER_ID, BUILDING_ID, "WEEKLY")).thenThrow(new PlanNotFoundException());
+        when(billingService.chooseSubscription(WebFixtures.ADMINISTRATOR, BUILDING_ID, "WEEKLY")).thenThrow(new PlanNotFoundException());
 
         choose(chooseJson(BUILDING_ID.toString(), "WEEKLY"))
                 .andExpect(status().isNotFound())
@@ -115,7 +115,7 @@ class SubscriptionControllerTest {
 
     @Test
     void aBuildingWithAnOpenSubscriptionConflicts() throws Exception {
-        when(billingService.chooseSubscription(OWNER_ID, BUILDING_ID, "MONTHLY"))
+        when(billingService.chooseSubscription(WebFixtures.ADMINISTRATOR, BUILDING_ID, "MONTHLY"))
                 .thenThrow(new BuildingAlreadySubscribedException());
 
         choose(chooseJson(BUILDING_ID.toString(), "MONTHLY"))
@@ -181,10 +181,12 @@ class SubscriptionControllerTest {
                 .andExpect(jsonPath("$[0].amount").value(199.00))
                 .andExpect(jsonPath("$[0].currency").value("PEN"))
                 .andExpect(jsonPath("$[0].status").value("APPROVED"))
-                .andExpect(jsonPath("$[0].cardBrand").value("VISA"))
-                .andExpect(jsonPath("$[0].cardLast4").value("1111"))
+                .andExpect(jsonPath("$[0].provider").value("MERCADOPAGO"))
+                .andExpect(jsonPath("$[0].providerPaymentId").value("1325438765"))
+                .andExpect(jsonPath("$[0].paymentMethod").value("visa"))
                 .andExpect(jsonPath("$[0].paidAt").value("2026-11-21T15:05:00Z"))
-                .andExpect(jsonPath("$[0].gatewayReference").doesNotExist())
+                .andExpect(jsonPath("$[0].cardBrand").doesNotExist())
+                .andExpect(jsonPath("$[0].cardLast4").doesNotExist())
                 .andExpect(jsonPath("$[1].status").value("REJECTED"));
     }
 

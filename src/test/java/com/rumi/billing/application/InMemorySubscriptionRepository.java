@@ -1,19 +1,19 @@
 package com.rumi.billing.application;
 
 import com.rumi.billing.domain.model.Payment;
+import com.rumi.billing.domain.model.PaymentProvider;
 import com.rumi.billing.domain.model.Subscription;
 import com.rumi.billing.domain.repository.SubscriptionRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
  * Keeps copies of the aggregates, so that a change is only seen after {@link #save}, and checks the same unique
- * rules as the PostgreSQL indexes: one open subscription per building and unique idempotency keys.
+ * rules as the PostgreSQL indexes: one open subscription per building and a payment of the provider stored once.
  */
 public class InMemorySubscriptionRepository implements SubscriptionRepository {
 
@@ -46,10 +46,11 @@ public class InMemorySubscriptionRepository implements SubscriptionRepository {
     }
 
     @Override
-    public Optional<Payment> findPaymentByIdempotencyKey(String idempotencyKey) {
+    public Optional<Payment> findPayment(PaymentProvider provider, String providerPaymentId) {
         return subscriptions.values().stream()
                 .flatMap(subscription -> subscription.getPayments().stream())
-                .filter(payment -> payment.getIdempotencyKey().filter(idempotencyKey::equals).isPresent())
+                .filter(payment -> payment.getProvider() == provider
+                        && payment.getProviderPaymentId().equals(providerPaymentId))
                 .findFirst();
     }
 
@@ -65,12 +66,13 @@ public class InMemorySubscriptionRepository implements SubscriptionRepository {
             throw new DataIntegrityViolationException("uq_subscriptions_open_building");
         }
         for (Payment payment : subscription.getPayments()) {
-            boolean keyTaken = payment.getIdempotencyKey().isPresent() && subscriptions.values().stream()
+            boolean storedTwice = subscriptions.values().stream()
                     .flatMap(other -> other.getPayments().stream())
                     .anyMatch(other -> !other.getId().equals(payment.getId())
-                            && Objects.equals(other.getIdempotencyKey(), payment.getIdempotencyKey()));
-            if (keyTaken) {
-                throw new DataIntegrityViolationException("payments_idempotency_key_key");
+                            && other.getProvider() == payment.getProvider()
+                            && other.getProviderPaymentId().equals(payment.getProviderPaymentId()));
+            if (storedTwice) {
+                throw new DataIntegrityViolationException("payments_provider_provider_payment_id_key");
             }
         }
         subscriptions.put(subscription.getId(), copy(subscription));

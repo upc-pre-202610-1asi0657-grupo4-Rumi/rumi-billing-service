@@ -36,11 +36,18 @@ public class SubscriptionSteps {
 
     @When("{string} chooses the plan {string} for the building {string}")
     public void choosesAPlan(String user, String planCode, String building) throws Exception {
+        state.administers(user, building);
         api.post(SUBSCRIPTIONS, Map.of("buildingId", state.building(building).toString(), "planCode", planCode),
                 state.headersOf(user));
         if (api.response().getStatus() == 201) {
             state.subscriptionChosen(building, UUID.fromString(api.body().path("id").asText()));
         }
+    }
+
+    @When("{string} chooses the plan {string} for the building {string} without administering it")
+    public void choosesAPlanWithoutAdministering(String user, String planCode, String building) throws Exception {
+        api.post(SUBSCRIPTIONS, Map.of("buildingId", state.building(building).toString(), "planCode", planCode),
+                state.headersOf(user));
     }
 
     @Given("{string} chose the plan {string} for the building {string}")

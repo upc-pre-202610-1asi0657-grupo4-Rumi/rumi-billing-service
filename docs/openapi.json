@@ -17,12 +17,12 @@
             "description": "Liveness of the service skeleton"
         },
         {
-            "name": "Payments",
-            "description": "Online payment of a subscription (US24)"
-        },
-        {
             "name": "Subscriptions",
             "description": "Subscription plans (US05) and subscription status (US07)"
+        },
+        {
+            "name": "Checkout",
+            "description": "Online payment of a subscription with Mercado Pago Checkout Pro (US24)"
         }
     ],
     "paths": {
@@ -32,7 +32,7 @@
                     "Subscriptions"
                 ],
                 "summary": "Choose a plan for a building",
-                "description": "US05. Creates the subscription of the building as PENDING_PAYMENT; an approved payment (POST /api/v1/payments) activates it. A building can have only one subscription that is pending payment or active; an active one past its expiry is closed as EXPIRED and the building may choose again. The building is not checked against the Building service yet. Call it through the API gateway with 'Authorization: Bearer <token>' of an administrator; the gateway sets X-User-Id and X-Role.",
+                "description": "US05. Creates the subscription of the building as PENDING_PAYMENT; an approved payment (Checkout Pro, POST /api/v1/subscriptions/{id}/checkout) activates it. A building can have only one subscription that is pending payment or active; an active one past its expiry is closed as EXPIRED and the building may choose again. The building must be in the token of the administrator (X-Building-Id, set by the gateway); otherwise 403. Call it through the API gateway with 'Authorization: Bearer <token>' of an administrator; the gateway sets X-User-Id and X-Role.",
                 "operationId": "choose",
                 "parameters": [
                     {
@@ -210,20 +210,173 @@
                 }
             }
         },
-        "/api/v1/payments": {
+        "/api/v1/subscriptions/{subscriptionId}/checkout": {
             "post": {
                 "tags": [
-                    "Payments"
+                    "Checkout"
                 ],
-                "summary": "Pay a subscription online",
-                "description": "US24. Charges the price of the plan to the card through the payment gateway (simulated today: 4000000000000002 is declined, any other valid card is approved). An approved payment activates a subscription pending payment, renews an active one from its current expiry, or restarts an expired one from now. A declined payment is kept as REJECTED and answered with 402. Only the brand and the last four digits of the card are kept. Sending the same Idempotency-Key again answers with the payment already made (200) and charges nothing. Call it through the API gateway with 'Authorization: Bearer <token>' of an administrator; the gateway sets X-User-Id and X-Role.",
-                "operationId": "pay",
+                "summary": "Create the checkout page to pay a subscription",
+                "description": "US24. Creates a Mercado Pago Checkout Pro preference with the price of the plan, taken from the database (the request has no body), in PEN, and returns the URL the frontend redirects to. Mercado Pago sends the browser back to <FRONTEND_BASE_URL>/building/<building id>/billing/result?status=...&payment_id=... An open checkout of the subscription is reused until it expires (200). Only an administrator of the building of the subscription can call it. Call it through the API gateway with 'Authorization: Bearer <token>' of an administrator; the gateway sets X-User-Id and X-Role.",
+                "operationId": "createCheckout",
                 "parameters": [
                     {
-                        "name": "Idempotency-Key",
-                        "in": "query",
-                        "description": "Optional key, at most 64 characters, that makes retries safe: the same key never charges twice",
-                        "example": "order-2026-11-21-0001"
+                        "name": "subscriptionId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "X-Building-Id",
+                        "in": "header",
+                        "description": "Buildings of the signed-in administrator (the buildingIds claim), comma separated, set by the API gateway; clients do not send it",
+                        "example": "3f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+                    },
+                    {
+                        "name": "X-User-Id",
+                        "in": "header",
+                        "description": "Id of the signed-in administrator, set by the API gateway from the token; clients do not send it",
+                        "required": true,
+                        "example": "7d3c5b1e-2f4a-4c8e-9b6d-1a2b3c4d5e6f"
+                    },
+                    {
+                        "name": "X-Role",
+                        "in": "header",
+                        "description": "Role of the signed-in user, set by the API gateway from the token; it must be ADMINISTRATOR",
+                        "required": true,
+                        "example": "ADMINISTRATOR"
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "A checkout page was created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CheckoutResponse"
+                                }
+                            }
+                        }
+                    },
+                    "200": {
+                        "description": "The open checkout page of the subscription is reused",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CheckoutResponse"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The subscription is cancelled or replaced",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "The request did not come through the gateway with a valid token",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Unauthorized",
+                                    "status": 401,
+                                    "detail": "The request has no valid X-User-Id header. Call this endpoint through the API gateway with a valid token.",
+                                    "instance": "/api/v1/subscriptions/plans"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The signed-in user is not an administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Forbidden",
+                                    "status": 403,
+                                    "detail": "Only an administrator can manage subscriptions and payments.",
+                                    "instance": "/api/v1/subscriptions/plans"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The subscription does not exist or its building is not in the token of the administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Not Found",
+                                    "status": 404,
+                                    "detail": "The subscription does not exist.",
+                                    "instance": "/api/v1/subscriptions/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+                                }
+                            }
+                        }
+                    },
+                    "502": {
+                        "description": "The payment provider refused the request of Billing (misconfigured credentials)",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "The payment provider did not answer; try again",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/subscriptions/{subscriptionId}/checkout/confirm": {
+            "post": {
+                "tags": [
+                    "Checkout"
+                ],
+                "summary": "Confirm a payment when the administrator comes back from the checkout page",
+                "description": "US24. Reads the payment from Mercado Pago (the status of the return URL is not trusted), checks that it belongs to a checkout of this subscription with its amount and currency, and: approved activates or renews the subscription (200); rejected is recorded (200, status REJECTED); pending or in process stores nothing (202, confirm again later). The same payment id sent again answers the stored result and never renews twice. Call it through the API gateway with 'Authorization: Bearer <token>' of an administrator; the gateway sets X-User-Id and X-Role.",
+                "operationId": "confirm",
+                "parameters": [
+                    {
+                        "name": "subscriptionId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "X-Building-Id",
+                        "in": "header",
+                        "description": "Buildings of the signed-in administrator (the buildingIds claim), comma separated, set by the API gateway; clients do not send it",
+                        "example": "3f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b"
                     },
                     {
                         "name": "X-User-Id",
@@ -244,81 +397,59 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/PaymentRequest"
+                                "$ref": "#/components/schemas/ConfirmPaymentRequest"
                             }
                         }
                     },
                     "required": true
                 },
                 "responses": {
-                    "201": {
-                        "description": "The payment was approved",
+                    "200": {
+                        "description": "The payment was approved or rejected",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/PaymentResponse"
-                                },
-                                "examples": {
-                                    "Approved": {
-                                        "description": "Approved",
-                                        "value": {
-                                            "id": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
-                                            "subscriptionId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-                                            "amount": 199.0,
-                                            "currency": "PEN",
-                                            "status": "APPROVED",
-                                            "cardBrand": "VISA",
-                                            "cardLast4": "1111",
-                                            "paidAt": "2026-11-21T15:05:00Z"
-                                        }
-                                    }
+                                    "$ref": "#/components/schemas/PaymentConfirmationResponse"
                                 }
                             }
                         }
                     },
-                    "200": {
-                        "description": "The Idempotency-Key was already used for this subscription; nothing was charged and the stored payment is returned",
+                    "202": {
+                        "description": "The payment is pending; nothing was stored",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/PaymentResponse"
-                                },
-                                "examples": {
-                                    "Repeated key": {
-                                        "description": "Repeated key",
-                                        "value": {
-                                            "id": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
-                                            "subscriptionId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-                                            "amount": 199.0,
-                                            "currency": "PEN",
-                                            "status": "APPROVED",
-                                            "cardBrand": "VISA",
-                                            "cardLast4": "1111",
-                                            "paidAt": "2026-11-21T15:05:00Z"
-                                        }
-                                    }
+                                    "$ref": "#/components/schemas/PaymentConfirmationResponse"
                                 }
                             }
                         }
                     },
                     "400": {
-                        "description": "Invalid data: missing fields, a number that fails the Luhn check, an expired card or a CVV of the wrong length. The card data is never echoed",
+                        "description": "The payment id is missing or malformed",
                         "content": {
                             "application/problem+json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/ProblemDetail"
-                                },
-                                "examples": {
-                                    "Invalid number": {
-                                        "description": "Invalid number",
-                                        "value": {
-                                            "type": "about:blank",
-                                            "title": "Bad Request",
-                                            "status": 400,
-                                            "detail": "Card number is not valid",
-                                            "instance": "/api/v1/payments"
-                                        }
-                                    }
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The payment does not match a checkout of this subscription (reference, amount or currency), was refunded, or the subscription is cancelled or replaced",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "The payment provider does not know the payment id",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
                                 }
                             }
                         }
@@ -330,41 +461,12 @@
                                 "schema": {
                                     "$ref": "#/components/schemas/ProblemDetail"
                                 },
-                                "examples": {
-                                    "Missing X-User-Id": {
-                                        "description": "Missing X-User-Id",
-                                        "value": {
-                                            "type": "about:blank",
-                                            "title": "Unauthorized",
-                                            "status": 401,
-                                            "detail": "The request has no valid X-User-Id header. Call this endpoint through the API gateway with a valid token.",
-                                            "instance": "/api/v1/subscriptions/plans"
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    "402": {
-                        "description": "The gateway declined the payment; the attempt is kept as REJECTED",
-                        "content": {
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ProblemDetail"
-                                },
-                                "examples": {
-                                    "Declined": {
-                                        "description": "Declined",
-                                        "value": {
-                                            "type": "about:blank",
-                                            "title": "Payment Required",
-                                            "status": 402,
-                                            "detail": "The payment was declined.",
-                                            "instance": "/api/v1/payments",
-                                            "paymentId": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
-                                            "declineReason": "INSUFFICIENT_FUNDS"
-                                        }
-                                    }
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Unauthorized",
+                                    "status": 401,
+                                    "detail": "The request has no valid X-User-Id header. Call this endpoint through the API gateway with a valid token.",
+                                    "instance": "/api/v1/subscriptions/plans"
                                 }
                             }
                         }
@@ -376,61 +478,49 @@
                                 "schema": {
                                     "$ref": "#/components/schemas/ProblemDetail"
                                 },
-                                "examples": {
-                                    "Resident": {
-                                        "description": "Resident",
-                                        "value": {
-                                            "type": "about:blank",
-                                            "title": "Forbidden",
-                                            "status": 403,
-                                            "detail": "Only an administrator can manage subscriptions and payments.",
-                                            "instance": "/api/v1/subscriptions/plans"
-                                        }
-                                    }
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Forbidden",
+                                    "status": 403,
+                                    "detail": "Only an administrator can manage subscriptions and payments.",
+                                    "instance": "/api/v1/subscriptions/plans"
                                 }
                             }
                         }
                     },
                     "404": {
-                        "description": "The subscription does not exist or belongs to another administrator",
+                        "description": "The subscription does not exist or its building is not in the token of the administrator",
                         "content": {
                             "application/problem+json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/ProblemDetail"
                                 },
-                                "examples": {
-                                    "Not found": {
-                                        "description": "Not found",
-                                        "value": {
-                                            "type": "about:blank",
-                                            "title": "Not Found",
-                                            "status": 404,
-                                            "detail": "The subscription does not exist.",
-                                            "instance": "/api/v1/payments"
-                                        }
-                                    }
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Not Found",
+                                    "status": 404,
+                                    "detail": "The subscription does not exist.",
+                                    "instance": "/api/v1/subscriptions/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
                                 }
                             }
                         }
                     },
-                    "409": {
-                        "description": "The subscription is cancelled or replaced, or the Idempotency-Key was used for another subscription",
+                    "502": {
+                        "description": "The payment provider refused the request of Billing (misconfigured credentials)",
                         "content": {
                             "application/problem+json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/ProblemDetail"
-                                },
-                                "examples": {
-                                    "Key of another subscription": {
-                                        "description": "Key of another subscription",
-                                        "value": {
-                                            "type": "about:blank",
-                                            "title": "Conflict",
-                                            "status": 409,
-                                            "detail": "The Idempotency-Key was already used for another subscription.",
-                                            "instance": "/api/v1/payments"
-                                        }
-                                    }
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "The payment provider did not answer; try again",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
                                 }
                             }
                         }
@@ -631,8 +721,9 @@
                                                 "amount": 199.0,
                                                 "currency": "PEN",
                                                 "status": "APPROVED",
-                                                "cardBrand": "VISA",
-                                                "cardLast4": "1111",
+                                                "provider": "MERCADOPAGO",
+                                                "providerPaymentId": "1325438765",
+                                                "paymentMethod": "visa",
                                                 "paidAt": "2026-11-21T15:05:00Z"
                                             }
                                         ]
@@ -1005,83 +1096,87 @@
                     }
                 }
             },
-            "CardRequest": {
+            "CheckoutResponse": {
                 "type": "object",
-                "description": "The card to charge. It is never stored, logged or returned",
+                "description": "The checkout page where the administrator pays the subscription",
                 "properties": {
-                    "number": {
-                        "type": "string",
-                        "description": "Card number; it must pass the Luhn check. Test cards: 4111111111111111 is approved, 4000000000000002 is declined",
-                        "example": 4111111111111111,
-                        "maxLength": 23,
-                        "minLength": 0
-                    },
-                    "holderName": {
-                        "type": "string",
-                        "description": "Name printed on the card",
-                        "example": "Ana Torres",
-                        "maxLength": 100,
-                        "minLength": 0
-                    },
-                    "expiryMonth": {
-                        "type": "integer",
-                        "format": "int32",
-                        "description": "Expiry month",
-                        "example": 12,
-                        "maximum": 12,
-                        "minimum": 1
-                    },
-                    "expiryYear": {
-                        "type": "integer",
-                        "format": "int32",
-                        "description": "Expiry year, four digits",
-                        "example": 2030,
-                        "maximum": 2099,
-                        "minimum": 2000
-                    },
-                    "cvv": {
-                        "type": "string",
-                        "description": "Security code: 3 digits, or 4 for AMEX",
-                        "example": 123,
-                        "minLength": 1,
-                        "pattern": "\\d{3,4}"
-                    }
-                },
-                "required": [
-                    "cvv",
-                    "expiryMonth",
-                    "expiryYear",
-                    "holderName",
-                    "number"
-                ]
-            },
-            "PaymentRequest": {
-                "type": "object",
-                "description": "Online payment of a subscription",
-                "properties": {
-                    "subscriptionId": {
+                    "checkoutId": {
                         "type": "string",
                         "format": "uuid",
-                        "description": "Id of the subscription to pay",
-                        "example": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+                        "description": "Id of the checkout; Mercado Pago returns it as external_reference",
+                        "example": "5c8e1d2a-3b4f-4a6c-9d7e-0f1a2b3c4d5e"
                     },
-                    "card": {
-                        "$ref": "#/components/schemas/CardRequest"
+                    "checkoutUrl": {
+                        "type": "string",
+                        "description": "Page of the payment provider; the frontend redirects the browser to it",
+                        "example": "https://sandbox.mercadopago.com.pe/checkout/v1/redirect?pref_id=123456789-abcd"
+                    },
+                    "amount": {
+                        "type": "number",
+                        "description": "Price of the plan, IGV included, taken from the database",
+                        "example": 199.0
+                    },
+                    "currency": {
+                        "type": "string",
+                        "description": "ISO 4217 currency",
+                        "example": "PEN"
+                    },
+                    "expiresAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When the page stops accepting payments",
+                        "example": "2026-11-29T15:30:00Z"
+                    }
+                }
+            },
+            "ConfirmPaymentRequest": {
+                "type": "object",
+                "description": "The payment id the provider put in the return URL (payment_id). The status of that URL is not trusted: Billing reads the payment from the provider",
+                "properties": {
+                    "paymentId": {
+                        "type": "string",
+                        "description": "payment_id of the return URL",
+                        "example": 1325438765,
+                        "minLength": 1,
+                        "pattern": "[A-Za-z0-9_-]{1,64}"
                     }
                 },
                 "required": [
-                    "card",
-                    "subscriptionId"
+                    "paymentId"
                 ]
+            },
+            "PaymentConfirmationResponse": {
+                "type": "object",
+                "description": "What Billing found when it read the payment from the provider",
+                "properties": {
+                    "status": {
+                        "type": "string",
+                        "description": "APPROVED: the subscription is active; REJECTED: recorded, nothing else changed; PENDING: not stored yet, confirm again later",
+                        "enum": [
+                            "APPROVED",
+                            "REJECTED",
+                            "PENDING"
+                        ],
+                        "example": "APPROVED"
+                    },
+                    "payment": {
+                        "$ref": "#/components/schemas/PaymentResponse",
+                        "description": "The stored payment; null when PENDING"
+                    },
+                    "subscription": {
+                        "$ref": "#/components/schemas/SubscriptionResponse",
+                        "description": "The subscription after the payment"
+                    }
+                }
             },
             "PaymentResponse": {
                 "type": "object",
-                "description": "A payment attempt. Only the brand and last four digits of the card are kept",
+                "description": "A payment confirmed by the provider. There is no card data",
                 "properties": {
                     "id": {
                         "type": "string",
                         "format": "uuid",
-                        "description": "Id of the payment",
+                        "description": "Id of the payment in Billing",
                         "example": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
                     },
                     "subscriptionId": {
@@ -1092,7 +1187,7 @@
                     },
                     "amount": {
                         "type": "number",
-                        "description": "Amount charged, IGV included",
+                        "description": "Amount paid, IGV included",
                         "example": 199.0
                     },
                     "currency": {
@@ -1102,33 +1197,36 @@
                     },
                     "status": {
                         "type": "string",
-                        "description": "Outcome of the attempt",
+                        "description": "Outcome reported by the provider",
                         "enum": [
                             "APPROVED",
                             "REJECTED"
                         ],
                         "example": "APPROVED"
                     },
-                    "cardBrand": {
+                    "provider": {
                         "type": "string",
-                        "description": "Brand of the card",
+                        "description": "Who took the payment",
                         "enum": [
-                            "VISA",
-                            "MASTERCARD",
-                            "AMEX",
-                            "UNKNOWN"
+                            "FAKE",
+                            "MERCADOPAGO"
                         ],
-                        "example": "VISA"
+                        "example": "MERCADOPAGO"
                     },
-                    "cardLast4": {
+                    "providerPaymentId": {
                         "type": "string",
-                        "description": "Last four digits of the card",
-                        "example": 1111
+                        "description": "Id of the payment at the provider",
+                        "example": 1325438765
+                    },
+                    "paymentMethod": {
+                        "type": "string",
+                        "description": "Payment method reported by the provider, if any",
+                        "example": "visa"
                     },
                     "paidAt": {
                         "type": "string",
                         "format": "date-time",
-                        "description": "When the payment was attempted",
+                        "description": "When Billing confirmed the payment",
                         "example": "2026-11-21T15:05:00Z"
                     }
                 }

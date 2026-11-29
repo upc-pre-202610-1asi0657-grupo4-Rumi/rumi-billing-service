@@ -1,11 +1,14 @@
 package com.rumi.billing.infrastructure.web;
 
+import com.rumi.billing.application.BuildingAccessDeniedException;
 import com.rumi.billing.application.BuildingAlreadySubscribedException;
-import com.rumi.billing.application.IdempotencyKeyConflictException;
-import com.rumi.billing.application.PaymentRejectedException;
+import com.rumi.billing.application.CheckoutMismatchException;
 import com.rumi.billing.application.PlanNotFoundException;
+import com.rumi.billing.application.ProviderPaymentNotFoundException;
 import com.rumi.billing.application.SubscriptionNotFoundException;
 import com.rumi.billing.application.SubscriptionNotPayableException;
+import com.rumi.billing.domain.service.PaymentGatewayMisconfiguredException;
+import com.rumi.billing.domain.service.PaymentGatewayUnavailableException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -23,8 +26,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * Maps every error of the REST API to an RFC 7807 problem detail. Rejected values are never echoed back, so card
- * data cannot appear in an error response.
+ * Maps every error of the REST API to an RFC 7807 problem detail. Rejected values are never echoed back.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
@@ -52,6 +54,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, exception.getMessage());
     }
 
+    @ExceptionHandler(BuildingAccessDeniedException.class)
+    public ProblemDetail handleBuildingAccessDenied(BuildingAccessDeniedException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, exception.getMessage());
+    }
+
     @ExceptionHandler(NotAdministratorException.class)
     public ProblemDetail handleNotAdministrator(NotAdministratorException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, exception.getMessage());
@@ -63,20 +70,32 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     @ExceptionHandler({BuildingAlreadySubscribedException.class, SubscriptionNotPayableException.class,
-            IdempotencyKeyConflictException.class})
+            CheckoutMismatchException.class})
     public ProblemDetail handleConflict(RuntimeException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
     }
 
     /**
-     * The attempt is already stored as REJECTED; its id and the short reason code of the gateway are added.
+     * The payment id came from the browser and the provider does not know it: the request is understood but cannot
+     * be processed.
      */
-    @ExceptionHandler(PaymentRejectedException.class)
-    public ProblemDetail handlePaymentRejected(PaymentRejectedException exception) {
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.PAYMENT_REQUIRED, exception.getMessage());
-        problem.setProperty("paymentId", exception.payment().getId());
-        exception.declineReason().ifPresent(reason -> problem.setProperty("declineReason", reason));
-        return problem;
+    @ExceptionHandler(ProviderPaymentNotFoundException.class)
+    public ProblemDetail handleProviderPaymentNotFound(ProviderPaymentNotFoundException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, exception.getMessage());
+    }
+
+    /** The provider did not answer: the frontend can try again. */
+    @ExceptionHandler(PaymentGatewayUnavailableException.class)
+    public ProblemDetail handleGatewayUnavailable(PaymentGatewayUnavailableException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
+                "The payment provider is not available. Try again in a moment.");
+    }
+
+    /** The provider refused the request of Billing; the details are in the log, never in the answer. */
+    @ExceptionHandler(PaymentGatewayMisconfiguredException.class)
+    public ProblemDetail handleGatewayMisconfigured(PaymentGatewayMisconfiguredException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_GATEWAY,
+                "The payment provider refused the request. Contact the support team.");
     }
 
     /**

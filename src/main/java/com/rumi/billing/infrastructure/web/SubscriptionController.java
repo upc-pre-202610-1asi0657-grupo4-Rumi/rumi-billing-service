@@ -1,5 +1,6 @@
 package com.rumi.billing.infrastructure.web;
 
+import com.rumi.billing.application.AdministratorContext;
 import com.rumi.billing.application.BillingApplicationService;
 import com.rumi.billing.domain.model.Subscription;
 import com.rumi.billing.infrastructure.web.dto.ChooseSubscriptionRequest;
@@ -78,9 +79,11 @@ public class SubscriptionController {
 
     @Operation(summary = "Choose a plan for a building",
             description = "US05. Creates the subscription of the building as PENDING_PAYMENT; an approved payment "
-                    + "(POST /api/v1/payments) activates it. A building can have only one subscription that is "
+                    + "(Checkout Pro, POST /api/v1/subscriptions/{id}/checkout) activates it. A building can have "
+                    + "only one subscription that is "
                     + "pending payment or active; an active one past its expiry is closed as EXPIRED and the "
-                    + "building may choose again. The building is not checked against the Building service yet."
+                    + "building may choose again. The building must be in the token of the administrator "
+                    + "(X-Building-Id, set by the gateway); otherwise 403."
                     + GATEWAY_NOTE)
     @ApiResponse(responseCode = "201", description = "The subscription was created; Location points to it",
             content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
@@ -114,10 +117,10 @@ public class SubscriptionController {
     @GatewayHeaders
     @PostMapping
     public ResponseEntity<SubscriptionResponse> choose(
-            @Parameter(hidden = true) @CurrentAdministratorId UUID administratorId,
+            @Parameter(hidden = true) @CurrentAdministrator AdministratorContext administrator,
             @Valid @RequestBody ChooseSubscriptionRequest request
     ) {
-        Subscription subscription = billingService.chooseSubscription(administratorId, request.buildingId(),
+        Subscription subscription = billingService.chooseSubscription(administrator, request.buildingId(),
                 request.planCode());
         URI location = ServletUriComponentsBuilder.fromCurrentRequest().path("/{id}")
                 .buildAndExpand(subscription.getId()).toUri();

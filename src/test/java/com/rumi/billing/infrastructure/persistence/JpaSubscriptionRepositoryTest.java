@@ -1,8 +1,8 @@
 package com.rumi.billing.infrastructure.persistence;
 
 import com.rumi.billing.PostgresTestContainer;
-import com.rumi.billing.domain.model.CardBrand;
 import com.rumi.billing.domain.model.Payment;
+import com.rumi.billing.domain.model.PaymentProvider;
 import com.rumi.billing.domain.model.PaymentStatus;
 import com.rumi.billing.domain.model.Plan;
 import com.rumi.billing.domain.model.Subscription;
@@ -55,9 +55,9 @@ class JpaSubscriptionRepositoryTest {
     @Test
     void savesAndReadsASubscriptionWithItsPayments() {
         Subscription subscription = repository.save(chosen(buildingId));
-        Payment rejected = payment(subscription, PaymentStatus.REJECTED, "0002", null, NOW);
+        Payment rejected = payment(subscription, PaymentStatus.REJECTED, null, NOW);
         subscription.registerRejectedPayment(rejected);
-        Payment approved = payment(subscription, PaymentStatus.APPROVED, "1111", "key-" + UUID.randomUUID(),
+        Payment approved = payment(subscription, PaymentStatus.APPROVED, "key-" + UUID.randomUUID(),
                 NOW.plusSeconds(60));
         subscription.registerApprovedPayment(approved, NOW.plusSeconds(60));
         repository.save(subscription);
@@ -75,10 +75,9 @@ class JpaSubscriptionRepositoryTest {
             assertThat(stored.getStatus()).isEqualTo(PaymentStatus.APPROVED);
             assertThat(stored.getAmount().amount()).isEqualByComparingTo("199.00");
             assertThat(stored.getAmount().currency()).isEqualTo("PEN");
-            assertThat(stored.getCardBrand()).isEqualTo(CardBrand.VISA);
-            assertThat(stored.getCardLast4()).isEqualTo("1111");
-            assertThat(stored.getGatewayReference()).isEqualTo(approved.getGatewayReference());
-            assertThat(stored.getIdempotencyKey()).isEqualTo(approved.getIdempotencyKey());
+            assertThat(stored.getProvider()).isEqualTo(PaymentProvider.MERCADOPAGO);
+            assertThat(stored.getProviderPaymentId()).isEqualTo(approved.getProviderPaymentId());
+            assertThat(stored.getMethod()).contains("visa");
             assertThat(stored.getCreatedAt()).isEqualTo(NOW.plusSeconds(60));
         });
         assertThat(repository.findById(UUID.randomUUID())).isEmpty();
@@ -87,7 +86,7 @@ class JpaSubscriptionRepositoryTest {
     @Test
     void savingTheSameSubscriptionTwiceDoesNotDuplicateItsPayments() {
         Subscription subscription = repository.save(chosen(buildingId));
-        subscription.registerApprovedPayment(payment(subscription, PaymentStatus.APPROVED, "1111", null, NOW), NOW);
+        subscription.registerApprovedPayment(payment(subscription, PaymentStatus.APPROVED, null, NOW), NOW);
         repository.save(subscription);
         repository.save(subscription);
 
@@ -98,7 +97,7 @@ class JpaSubscriptionRepositoryTest {
     @Test
     void keepsMoneyWithTwoDecimals() {
         Subscription subscription = repository.save(chosen(buildingId));
-        subscription.registerApprovedPayment(payment(subscription, PaymentStatus.APPROVED, "1111", null, NOW), NOW);
+        subscription.registerApprovedPayment(payment(subscription, PaymentStatus.APPROVED, null, NOW), NOW);
         repository.save(subscription);
 
         BigDecimal stored = jdbcTemplate.queryForObject("SELECT amount FROM payments WHERE subscription_id = ?",
@@ -127,7 +126,7 @@ class JpaSubscriptionRepositoryTest {
     @Test
     void storesTheExpiredStatus() {
         Subscription subscription = repository.save(chosen(buildingId));
-        subscription.registerApprovedPayment(payment(subscription, PaymentStatus.APPROVED, "1111", null, NOW), NOW);
+        subscription.registerApprovedPayment(payment(subscription, PaymentStatus.APPROVED, null, NOW), NOW);
         repository.save(subscription);
         subscription.expireIfDue(NOW.plusSeconds(60L * 60 * 24 * 40));
 
@@ -138,15 +137,17 @@ class JpaSubscriptionRepositoryTest {
     }
 
     @Test
-    void findsAPaymentByItsIdempotencyKey() {
+    void findsAPaymentByItsProviderAndProviderPaymentId() {
         Subscription subscription = repository.save(chosen(buildingId));
         String key = "key-" + UUID.randomUUID();
-        Payment approved = payment(subscription, PaymentStatus.APPROVED, "1111", key, NOW);
+        Payment approved = payment(subscription, PaymentStatus.APPROVED, key, NOW);
         subscription.registerApprovedPayment(approved, NOW);
         repository.save(subscription);
 
-        assertThat(repository.findPaymentByIdempotencyKey(key)).map(Payment::getId).contains(approved.getId());
-        assertThat(repository.findPaymentByIdempotencyKey("unknown")).isEmpty();
+        assertThat(repository.findPayment(PaymentProvider.MERCADOPAGO, key)).map(Payment::getId)
+                .contains(approved.getId());
+        assertThat(repository.findPayment(PaymentProvider.FAKE, key)).isEmpty();
+        assertThat(repository.findPayment(PaymentProvider.MERCADOPAGO, "unknown")).isEmpty();
     }
 
     @Test
@@ -168,13 +169,13 @@ class JpaSubscriptionRepositoryTest {
     }
 
     @Test
-    void theIdempotencyKeyIsUnique() {
+    void aPaymentOfTheProviderIsStoredOnce() {
         String key = "key-" + UUID.randomUUID();
         Subscription first = repository.save(chosen(buildingId));
-        first.registerApprovedPayment(payment(first, PaymentStatus.APPROVED, "1111", key, NOW), NOW);
+        first.registerApprovedPayment(payment(first, PaymentStatus.APPROVED, key, NOW), NOW);
         repository.save(first);
         Subscription second = repository.save(chosen(UUID.randomUUID()));
-        second.registerApprovedPayment(payment(second, PaymentStatus.APPROVED, "1111", key, NOW), NOW);
+        second.registerApprovedPayment(payment(second, PaymentStatus.APPROVED, key, NOW), NOW);
 
         assertThatThrownBy(() -> repository.save(second)).isInstanceOf(DataIntegrityViolationException.class);
     }
@@ -188,8 +189,10 @@ class JpaSubscriptionRepositoryTest {
                 NOW.plusSeconds(3600), NOW, List.of());
     }
 
-    private Payment payment(Subscription subscription, PaymentStatus status, String last4, String key, Instant at) {
-        return new Payment(UUID.randomUUID(), subscription.getId(), monthly.getPrice(), status, CardBrand.VISA, last4,
-                "sim_" + UUID.randomUUID(), key, at);
+    /** A payment of Mercado Pago; {@code providerPaymentId} null means a fresh one. */
+    private Payment payment(Subscription subscription, PaymentStatus status, String providerPaymentId, Instant at) {
+        return new Payment(UUID.randomUUID(), subscription.getId(), monthly.getPrice(), status,
+                PaymentProvider.MERCADOPAGO, providerPaymentId == null ? "mp-" + UUID.randomUUID() : providerPaymentId,
+                "visa", at);
     }
 }

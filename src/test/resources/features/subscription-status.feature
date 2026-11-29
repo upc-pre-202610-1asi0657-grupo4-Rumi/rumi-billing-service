@@ -10,7 +10,7 @@ Feature: Subscription status
     And "Ana" chose the plan "MONTHLY" for the building "Torre Lima"
 
   Scenario: After an approved payment the administrator sees the plan, the expiry and the history
-    Given "Ana" paid the subscription with the card "4111111111111111"
+    Given "Ana" paid the subscription through the checkout
     When "Ana" reads the subscription
     Then the response status is 200
     And the response is a subscription "ACTIVE" to the plan "MONTHLY"
@@ -28,15 +28,15 @@ Feature: Subscription status
     Then the response status is 404
 
   Scenario: The history lists a rejected attempt too
-    Given "Ana" tried to pay the subscription with the card "4000000000000002"
+    Given "Ana" had a payment rejected at the provider
     And 1 days have passed
-    And "Ana" paid the subscription with the card "4111111111111111"
+    And "Ana" paid the subscription through the checkout
     When "Ana" lists the payments of the subscription
     Then the response status is 200
     And the payment history is "APPROVED, REJECTED"
 
   Scenario: An active subscription past its expiry is reported as expired
-    Given "Ana" paid the subscription with the card "4111111111111111"
+    Given "Ana" paid the subscription through the checkout
     And 31 days have passed
     When "Ana" reads the subscription
     Then the response status is 200

@@ -2,6 +2,7 @@ package com.rumi.billing.infrastructure.persistence;
 
 import com.rumi.billing.domain.model.Money;
 import com.rumi.billing.domain.model.Payment;
+import com.rumi.billing.domain.model.PaymentProvider;
 import com.rumi.billing.domain.model.Subscription;
 import com.rumi.billing.domain.model.SubscriptionStatus;
 import com.rumi.billing.domain.repository.SubscriptionRepository;
@@ -45,8 +46,9 @@ public class JpaSubscriptionRepository implements SubscriptionRepository {
     }
 
     @Override
-    public Optional<Payment> findPaymentByIdempotencyKey(String idempotencyKey) {
-        return payments.findByIdempotencyKey(idempotencyKey).map(JpaSubscriptionRepository::toDomain);
+    public Optional<Payment> findPayment(PaymentProvider provider, String providerPaymentId) {
+        return payments.findByProviderAndProviderPaymentId(provider, providerPaymentId)
+                .map(JpaSubscriptionRepository::toDomain);
     }
 
     /**
@@ -98,10 +100,9 @@ public class JpaSubscriptionRepository implements SubscriptionRepository {
                 payment.getAmount().amount(),
                 payment.getAmount().currency(),
                 payment.getStatus(),
-                payment.getCardBrand(),
-                payment.getCardLast4(),
-                payment.getGatewayReference(),
-                payment.getIdempotencyKey().orElse(null),
+                payment.getProvider(),
+                payment.getProviderPaymentId(),
+                payment.getMethod().orElse(null),
                 payment.getCreatedAt()
         );
     }
@@ -112,10 +113,9 @@ public class JpaSubscriptionRepository implements SubscriptionRepository {
                 entity.getSubscriptionId(),
                 new Money(entity.getAmount(), entity.getCurrency()),
                 entity.getStatus(),
-                entity.getCardBrand(),
-                entity.getCardLast4(),
-                entity.getGatewayReference(),
-                entity.getIdempotencyKey(),
+                entity.getProvider(),
+                entity.getProviderPaymentId(),
+                entity.getPaymentMethod(),
                 entity.getCreatedAt()
         );
     }

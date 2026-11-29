@@ -2,24 +2,35 @@ package com.rumi.billing.acceptance;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * What a scenario remembers between steps: the users signed in through the gateway, the buildings by name and
- * the subscriptions chosen for them, and the last card sent.
+ * the subscriptions chosen for them, the buildings each administrator manages and the last checkout.
  */
 public class ScenarioState {
 
     private final Map<String, Map<String, String>> gatewayHeaders = new HashMap<>();
     private final Map<String, UUID> buildings = new HashMap<>();
     private final Map<String, List<UUID>> subscriptionsByBuilding = new HashMap<>();
+    private final Map<String, Set<UUID>> administeredBuildings = new HashMap<>();
     private UUID subscriptionId;
-    private String lastCardNumber;
+    private String lastPaymentId;
 
     public void signIn(String name, String role) {
         gatewayHeaders.put(name, Map.of("X-User-Id", UUID.randomUUID().toString(), "X-Role", role));
+        administeredBuildings.put(name, new LinkedHashSet<>());
+    }
+
+    /** The building is in the token of the user from now on (X-Building-Id), as after IAM links it. */
+    public void administers(String name, String building) {
+        headersOf(name);
+        administeredBuildings.get(name).add(building(building));
     }
 
     public Map<String, String> headersOf(String name) {
@@ -27,7 +38,13 @@ public class ScenarioState {
         if (headers == null) {
             throw new IllegalStateException(name + " is not signed in");
         }
-        return headers;
+        Map<String, String> withBuildings = new HashMap<>(headers);
+        String buildingIds = administeredBuildings.get(name).stream().map(UUID::toString)
+                .collect(Collectors.joining(","));
+        if (!buildingIds.isEmpty()) {
+            withBuildings.put("X-Building-Id", buildingIds);
+        }
+        return withBuildings;
     }
 
     public UUID building(String name) {
@@ -50,11 +67,11 @@ public class ScenarioState {
         return subscriptionId;
     }
 
-    public String lastCardNumber() {
-        return lastCardNumber;
+    public String lastPaymentId() {
+        return lastPaymentId;
     }
 
-    public void cardSent(String number) {
-        lastCardNumber = number;
+    public void paymentIdReturned(String paymentId) {
+        lastPaymentId = paymentId;
     }
 }

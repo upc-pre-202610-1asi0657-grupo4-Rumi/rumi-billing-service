@@ -158,10 +158,9 @@ class SubscriptionTest {
     }
 
     @Test
-    void rejectsAPaymentOfAnotherSubscriptionOrWithTheWrongStatusOrAmount() {
+    void rejectsAPaymentOfAnotherSubscriptionOrWithTheWrongStatus() {
         Subscription subscription = chosen(MONTHLY);
         Subscription other = Subscription.choose(UUID.randomUUID(), OWNER_ID, UUID.randomUUID(), MONTHLY, NOW);
-        Subscription annual = Subscription.choose(UUID.randomUUID(), OWNER_ID, UUID.randomUUID(), ANNUAL, NOW);
 
         assertThatThrownBy(() -> subscription.registerApprovedPayment(approvedPayment(other, NOW), NOW))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -172,12 +171,7 @@ class SubscriptionTest {
         assertThatThrownBy(() -> subscription.registerRejectedPayment(approvedPayment(subscription, NOW)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("The payment is not rejected");
-        Payment annualPrice = Payment.approved(UUID.randomUUID(), subscription.getId(), ANNUAL.getPrice(),
-                CardBrand.VISA, "1111", "sim_ref", null, NOW);
-        assertThatThrownBy(() -> subscription.registerApprovedPayment(annualPrice, NOW))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("The payment amount must be the price of the plan");
-        assertThat(annual.getPayments()).isEmpty();
+        assertThat(subscription.getPayments()).isEmpty();
     }
 
     @Test

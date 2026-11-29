@@ -24,11 +24,11 @@ public final class BillingFixtures {
 
     public static Payment approvedPayment(Subscription subscription, Instant at) {
         return Payment.approved(UUID.randomUUID(), subscription.getId(), subscription.getPlan().getPrice(),
-                CardBrand.VISA, "1111", "sim_" + UUID.randomUUID(), null, at);
+                PaymentProvider.FAKE, "fake-" + UUID.randomUUID(), "visa", at);
     }
 
     public static Payment rejectedPayment(Subscription subscription, Instant at) {
         return Payment.rejected(UUID.randomUUID(), subscription.getId(), subscription.getPlan().getPrice(),
-                CardBrand.VISA, "0002", "sim_" + UUID.randomUUID(), null, at);
+                PaymentProvider.FAKE, "fake-rejected-" + UUID.randomUUID(), "visa", at);
     }
 }

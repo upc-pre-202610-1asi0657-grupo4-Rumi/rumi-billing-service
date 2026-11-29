@@ -13,55 +13,42 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class PaymentTest {
 
     @Test
-    void anApprovedPaymentKeepsOnlyTheBrandAndTheLastFourDigits() {
+    void anApprovedPaymentKeepsTheProviderItsPaymentIdAndTheMethodButNoCardData() {
         UUID id = UUID.randomUUID();
 
-        Payment payment = Payment.approved(id, SUBSCRIPTION_ID, MONTHLY.getPrice(), CardBrand.VISA, "1111",
-                "sim_ref", "key-1", NOW);
+        Payment payment = Payment.approved(id, SUBSCRIPTION_ID, MONTHLY.getPrice(), PaymentProvider.MERCADOPAGO,
+                "1325438765", "visa", NOW);
 
         assertThat(payment.getId()).isEqualTo(id);
         assertThat(payment.getSubscriptionId()).isEqualTo(SUBSCRIPTION_ID);
         assertThat(payment.getAmount()).isEqualTo(MONTHLY.getPrice());
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.APPROVED);
         assertThat(payment.isApproved()).isTrue();
-        assertThat(payment.getCardBrand()).isEqualTo(CardBrand.VISA);
-        assertThat(payment.getCardLast4()).isEqualTo("1111");
-        assertThat(payment.getGatewayReference()).isEqualTo("sim_ref");
-        assertThat(payment.getIdempotencyKey()).contains("key-1");
+        assertThat(payment.getProvider()).isEqualTo(PaymentProvider.MERCADOPAGO);
+        assertThat(payment.getProviderPaymentId()).isEqualTo("1325438765");
+        assertThat(payment.getMethod()).contains("visa");
         assertThat(payment.getCreatedAt()).isEqualTo(NOW);
     }
 
     @Test
-    void aRejectedPaymentIsNotApprovedAndMayHaveNoIdempotencyKey() {
-        Payment payment = Payment.rejected(UUID.randomUUID(), SUBSCRIPTION_ID, MONTHLY.getPrice(), CardBrand.VISA,
-                "0002", "sim_ref", null, NOW);
+    void aRejectedPaymentIsNotApprovedAndMayHaveNoMethod() {
+        Payment payment = Payment.rejected(UUID.randomUUID(), SUBSCRIPTION_ID, MONTHLY.getPrice(),
+                PaymentProvider.FAKE, "fake-rejected-1", " ", NOW);
 
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.REJECTED);
         assertThat(payment.isApproved()).isFalse();
-        assertThat(payment.getIdempotencyKey()).isEmpty();
+        assertThat(payment.getMethod()).isEmpty();
     }
 
     @Test
-    void rejectsLastDigitsThatAreNotFourDigits() {
+    void requiresAProviderPaymentIdOfAtMost64Characters() {
         assertThatThrownBy(() -> Payment.approved(UUID.randomUUID(), SUBSCRIPTION_ID, MONTHLY.getPrice(),
-                CardBrand.VISA, "4111111111111111", "sim_ref", null, NOW))
+                PaymentProvider.FAKE, " ", null, NOW))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Card last digits must be exactly 4 digits");
-    }
-
-    @Test
-    void rejectsAnIdempotencyKeyLongerThan64Characters() {
+                .hasMessage("Provider payment id is required");
         assertThatThrownBy(() -> Payment.approved(UUID.randomUUID(), SUBSCRIPTION_ID, MONTHLY.getPrice(),
-                CardBrand.VISA, "1111", "sim_ref", "k".repeat(65), NOW))
+                PaymentProvider.FAKE, "1".repeat(65), null, NOW))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Idempotency key must have between 1 and 64 characters");
-    }
-
-    @Test
-    void requiresAGatewayReference() {
-        assertThatThrownBy(() -> Payment.approved(UUID.randomUUID(), SUBSCRIPTION_ID, MONTHLY.getPrice(),
-                CardBrand.VISA, "1111", " ", null, NOW))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Gateway reference is required");
+                .hasMessage("Provider payment id must have at most 64 characters");
     }
 }

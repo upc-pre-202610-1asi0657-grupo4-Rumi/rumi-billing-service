@@ -7,14 +7,15 @@ Billing service of **Rumi**, the structural monitoring platform by Kuntur Labs.
 | Bounded context | Billing |
 | Port | `8087` |
 | Gateway routes | `/api/v1/subscriptions/**`, `/api/v1/payments/**` (administrators only) |
+| Payments | Mercado Pago Checkout Pro (hosted page); **no card data reaches Billing** |
 | Base package | `com.rumi.billing` |
 | Database | PostgreSQL `billingdb` (in-memory H2 with the `dev` profile) |
 
 ## Purpose
 
 Lets the administrator of a building choose a subscription plan (US05), see the status of the subscription and its
-payment history (US07) and pay it online (US24). Choosing a plan creates the subscription as `PENDING_PAYMENT`; an
-approved payment activates it, renews it or reactivates it.
+payment history (US07) and pay it online with Mercado Pago Checkout Pro (US24). Choosing a plan creates the
+subscription as `PENDING_PAYMENT`; an approved payment activates it, renews it or reactivates it.
 
 The report calls this database "SubscriptionsDB"; it is `billingdb`, the same way IAM uses `iamdb`.
 
@@ -27,8 +28,9 @@ bounded contexts of the target architecture defined when the monolith was decomp
 ## Endpoints
 
 Every route needs the token of an administrator. The API gateway validates it, restricts both prefixes to the
-`ADMINISTRATOR` role and passes `X-User-Id` and `X-Role` to the service. The service checks them again (defence in
-depth): a missing or malformed `X-User-Id` gives `401`, a role other than `ADMINISTRATOR` gives `403`.
+`ADMINISTRATOR` role and passes `X-User-Id`, `X-Role` and `X-Building-Id` (the buildings of the token) to the service.
+The service checks them again (defence in depth): a missing or malformed `X-User-Id` gives `401`, a role other than
+`ADMINISTRATOR` gives `403`. Choosing a plan and paying need the building in `X-Building-Id`.
 
 | Verb | Path | Description | Request | Response | User story | Status |
 |---|---|---|---|---|---|---|
@@ -36,10 +38,11 @@ depth): a missing or malformed `X-User-Id` gives `401`, a role other than `ADMIN
 | POST | `/api/v1/subscriptions` | Choose a plan for a building | `ChooseSubscriptionRequest` | `201` `SubscriptionResponse` + `Location` | US05 | implemented |
 | GET | `/api/v1/subscriptions/{subscriptionId}` | Read a subscription: plan, status, expiry | none | `200` `SubscriptionResponse` | US07 | implemented |
 | GET | `/api/v1/subscriptions/{subscriptionId}/payments` | List the payments of a subscription, newest first | none | `200` `PaymentResponse[]` | US07 | implemented |
-| POST | `/api/v1/payments` | Pay a subscription online | `PaymentRequest`, optional `Idempotency-Key` header | `201` / `200` `PaymentResponse` | US24 | implemented |
+| POST | `/api/v1/subscriptions/{subscriptionId}/checkout` | Create (or reuse) the Checkout Pro page to pay the subscription | none | `201` / `200` `CheckoutResponse` | US24 | implemented |
+| POST | `/api/v1/subscriptions/{subscriptionId}/checkout/confirm` | Confirm the payment the administrator comes back with | `ConfirmPaymentRequest` | `200` / `202` `PaymentConfirmationResponse` | US24 | implemented |
 | GET | `/api/v1/subscriptions/health` | Check that the service is running | none | `200` `HealthResponse` | none | skeleton |
 
-Implemented functional endpoints: 5. Skeleton endpoints: 1.
+Implemented functional endpoints: 6. Skeleton endpoints: 1. `POST /api/v1/payments` (card data) was removed.
 
 ### Plans (US05)
 
@@ -97,7 +100,8 @@ Location: /api/v1/subscriptions/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
 }
 ```
 
-- An unknown plan code gives `404`.
+- An unknown plan code gives `404`; a building that is not in the token of the administrator (`X-Building-Id`)
+  gives `403`.
 - A building has **one open subscription** at most (`PENDING_PAYMENT` or `ACTIVE`): choosing again gives `409`. It is
   checked by the application and, in PostgreSQL, by the partial unique index `uq_subscriptions_open_building`.
 - If the open subscription of the building is `ACTIVE` but its expiry has passed, it is stored as `EXPIRED` at that
@@ -112,88 +116,175 @@ Location: /api/v1/subscriptions/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
 200 OK
 [
   {"id": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", "subscriptionId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-   "amount": 199.00, "currency": "PEN", "status": "APPROVED", "cardBrand": "VISA", "cardLast4": "1111",
-   "paidAt": "2026-11-21T15:05:00Z"}
+   "amount": 199.00, "currency": "PEN", "status": "APPROVED", "provider": "MERCADOPAGO",
+   "providerPaymentId": "1325438765", "paymentMethod": "visa", "paidAt": "2026-11-21T15:05:00Z"}
 ]
 ```
 
 - A subscription of another administrator gets the same `404` as one that does not exist.
 - There is no scheduler yet: an `ACTIVE` subscription whose `expiresAt` has passed is **reported** as `EXPIRED`
   when it is read (computed from the clock), and stored as `EXPIRED` only when its building chooses a new plan.
-- `paidAt` is the time of the attempt, also for rejected ones.
+- `paidAt` is when Billing confirmed the payment, also for rejected ones. There is no card data.
 
-### Online payment (US24)
+### Online payment with Mercado Pago Checkout Pro (US24)
 
-```json
-POST /api/v1/payments
-Idempotency-Key: order-2026-11-21-0001        (optional, at most 64 characters)
-{
-  "subscriptionId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-  "card": {
-    "number": "4111111111111111",
-    "holderName": "Ana Torres",
-    "expiryMonth": 12,
-    "expiryYear": 2030,
-    "cvv": "123"
-  }
-}
-```
+**Billing never receives card data.** The administrator pays on the hosted page of Mercado Pago (card, Yape and the
+other methods of the account); Billing only creates that page and then reads the payment back from Mercado Pago.
 
-```json
-201 Created
-{
-  "id": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
-  "subscriptionId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-  "amount": 199.00,
-  "currency": "PEN",
-  "status": "APPROVED",
-  "cardBrand": "VISA",
-  "cardLast4": "1111",
-  "paidAt": "2026-11-21T15:05:00Z"
-}
-```
+1. The frontend (`/building/:id/billing`, "Actualizar plan") chooses a plan if the building has none
+   (`POST /api/v1/subscriptions`) and then asks for the checkout page:
 
-- The price of the plan is charged. An approved payment:
-  - on a `PENDING_PAYMENT` subscription starts it now, for one cycle;
-  - on an `ACTIVE` one renews it for one cycle from its current `expiresAt`;
-  - on an expired one restarts it from now (`409` if its building has already chosen a new subscription).
+   ```json
+   POST /api/v1/subscriptions/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d/checkout        (no body)
+   201 Created
+   {"checkoutId": "5c8e1d2a-3b4f-4a6c-9d7e-0f1a2b3c4d5e",
+    "checkoutUrl": "https://sandbox.mercadopago.com.pe/checkout/v1/redirect?pref_id=123456789-abcd",
+    "amount": 199.00, "currency": "PEN", "expiresAt": "2026-11-29T15:30:00Z"}
+   ```
+
+   - The price is the one of the plan in the database, in PEN; the request has no body, so the client cannot send
+     a price. The preference carries `external_reference` = `checkoutId`, `back_urls` to
+     `${FRONTEND_BASE_URL}/building/<building id>/billing/result` and expires in 30 minutes.
+   - Another request within those 30 minutes answers `200` with the same open checkout (no second preference).
+2. The frontend redirects the browser to `checkoutUrl`. After paying, Mercado Pago sends it back to
+   `/building/:id/billing/result?status=...&payment_id=...&external_reference=...`.
+3. The frontend confirms the payment id (the `status` of that URL is **not** trusted):
+
+   ```json
+   POST /api/v1/subscriptions/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d/checkout/confirm
+   {"paymentId": "1325438765"}
+   200 OK
+   {"status": "APPROVED",
+    "payment": {"id": "1c2d3e4f-...", "subscriptionId": "9a8b7c6d-...", "amount": 199.00, "currency": "PEN",
+                "status": "APPROVED", "provider": "MERCADOPAGO", "providerPaymentId": "1325438765",
+                "paymentMethod": "visa", "paidAt": "2026-11-29T15:05:00Z"},
+    "subscription": {"id": "9a8b7c6d-...", "status": "ACTIVE", "expiresAt": "2026-12-29T15:05:00Z", "...": "..."}}
+   ```
+
+   Billing reads the payment from Mercado Pago (`GET /v1/payments/{id}`) and checks that its `external_reference`
+   is a checkout of **this** subscription, with the same amount and currency. Then:
+
+   | Payment at Mercado Pago | Answer | Effect |
+   |---|---|---|
+   | `approved` | `200`, `APPROVED` | Activates a subscription pending payment, renews an active one from its expiry, restarts an expired one from now; the checkout becomes `PAID` |
+   | `rejected` / `cancelled` | `200`, `REJECTED` | Recorded in the history; the subscription does not change |
+   | `pending` / `in_process` | `202`, `PENDING` | Nothing is stored; the frontend can confirm again later |
+   | `refunded` / `charged_back`, or another reference, amount or currency | `409` | Nothing changes (logged with ids only) |
+   | Unknown payment id | `422` | Nothing changes |
+
+   - **Idempotent:** a payment of Mercado Pago is stored once (`UNIQUE (provider, provider_payment_id)`), so the same
+     `paymentId` sent again answers the stored result and never renews twice. Payments of the same subscription are
+     serialized by a row lock; a concurrent duplicate is caught on the unique index.
+   - Only an administrator whose token carries the building of the subscription (`X-Building-Id`) can create or
+     confirm a checkout; anyone else gets `404`.
 - Cycles use calendar months in UTC: 31 January + 1 month = 28 (or 29) February.
-- A declined payment is stored as `REJECTED` (it appears in the history), the subscription does not change, and the
-  answer is `402` with the short reason code of the gateway:
+- A cancelled or replaced subscription cannot be paid (`409`).
 
-  ```json
-  {"type": "about:blank", "title": "Payment Required", "status": 402, "detail": "The payment was declined.",
-   "instance": "/api/v1/payments", "paymentId": "a9cc1bfd-d567-41ea-a646-4da0ce37821c",
-   "declineReason": "INSUFFICIENT_FUNDS"}
-  ```
+## Integración con Mercado Pago
 
-- The card is validated before anything else: Luhn check, not expired (valid until the end of its expiry month), CVV
-  of 3 digits (4 for AMEX). Otherwise `400`. A cancelled subscription gives `409`.
-- **`Idempotency-Key`**: repeating a key for the same subscription answers `200` with the stored payment and charges
-  nothing; a key already used for another subscription gives `409`. The key of a rejected attempt answers `402` again
-  (without `declineReason`, which is not stored); send a new key to retry with another card. Payments of the same
-  subscription are serialized by a row lock, and a key stored by a racing request is caught on the unique index and
-  answered with the stored payment.
-- **Card data is never stored, logged or returned.** Only the brand and the last four digits are kept. A test runs
-  the whole flow on PostgreSQL and checks that the card number and the holder name appear in no response, no log line
-  and no text column of any table, and that no column holds the CVV.
+### Adapters (`rumi.payments.provider`, `PAYMENTS_PROVIDER`)
 
-#### Simulated payment gateway: test cards
+| Provider | Use | Adapter |
+|---|---|---|
+| `fake` | **Default** of the app, the tests and Docker Compose, also when empty. Nothing is charged: the checkout URL goes straight back to the frontend as an approved payment (`payment_id=fake-<checkout id>`); `fake-rejected-<checkout id>` and `fake-pending-<checkout id>` play the other outcomes. It keeps the checkouts in memory (lost on restart) | `FakePaymentGateway` |
+| `mercadopago` | Checkout Pro REST API: `POST /checkout/preferences` (with `X-Idempotency-Key` = checkout id) and `GET /v1/payments/{id}` | `MercadoPagoPaymentGateway` |
 
-The gateway is reached through the Anti-Corruption Layer port `PaymentGatewayClient`. Its only adapter today is
-`SimulatedPaymentGatewayClient`: nothing is charged and the card never leaves the process. A real gateway (Culqi,
-Stripe) would be a second adapter and would change no domain code.
+The adapter uses Spring `RestClient` instead of the official Java SDK: the SDK keeps the access token in a static
+global (`MercadoPagoConfig.setAccessToken`) and brings its own HTTP client, while two calls are enough here and
+`RestClient` gives explicit timeouts (3 s to connect, 10 s for the answer) and a base URL that the tests point to a
+local stub. 401, 403 and 400 from Mercado Pago are answered `502` (misconfigured); 429, 5xx or no answer, `503`
+(try again). The access token, the `Authorization` header and the bodies are never logged.
 
-| Card number | Result |
-|---|---|
-| `4000000000000002` | Declined, `INSUFFICIENT_FUNDS` (`402`) |
-| `4111111111111111` | Approved, `VISA` |
-| `5500000000000004` | Approved, `MASTERCARD` |
-| `378282246310005` (CVV of 4 digits) | Approved, `AMEX` |
-| Any other number that passes Luhn | Approved; brand by prefix (4 VISA, 51-55 MASTERCARD, 34/37 AMEX, otherwise UNKNOWN) |
-| A number that fails Luhn, e.g. `4111111111111112` | `400 Card number is not valid` |
+### How to turn it on
 
-Each charge gets a reference `sim_<uuid>`, stored with the payment but not returned.
+| Variable | Default | Effect |
+|---|---|---|
+| `PAYMENTS_PROVIDER` | `fake` | `fake` or `mercadopago` |
+| `MERCADOPAGO_ACCESS_TOKEN` | empty | Access token of the seller (test credentials for the demo); **required** with `mercadopago`, the service does not start without it |
+| `MERCADOPAGO_CHECKOUT_URL` | `sandbox` | `sandbox` returns `sandbox_init_point`, `production` returns `init_point` |
+| `MERCADOPAGO_AUTO_RETURN` | not set | `true` or `false` wins. Not set (or empty): on only when `FRONTEND_BASE_URL` is a public HTTPS URL (see below) |
+| `FRONTEND_BASE_URL` | `http://localhost:4200` | Base of the return URL `/building/<id>/billing/result` |
+
+**auto_return and localhost.** With `auto_return` Mercado Pago sends the buyer back to the frontend at once after an
+approved payment, but it does not accept a local back URL: checked in the sandbox on 2026-11-29, a preference with
+`auto_return` and `http://localhost:4200/...` back URLs answers `400 invalid_auto_return` ("back_url.success must be
+defined"), which Billing would turn into a `502` for every checkout; the same preference without `auto_return` is created
+(`201`, checkout on `sandbox.mercadopago.com.pe`). So when `MERCADOPAGO_AUTO_RETURN` is not set,
+Billing turns `auto_return` off unless `FRONTEND_BASE_URL` is `https` with a public host (not `localhost`,
+`*.localhost`, `*.local`, loopback or private IPs) and logs a `WARN` at startup (without the URL or the token). The
+buyer then comes back with the "Volver al sitio" button of the checkout page, to the same return URL. To keep
+`auto_return` in the demo, expose the frontend on a public HTTPS URL (for example a tunnel) and set
+`FRONTEND_BASE_URL` to it.
+
+**The access token goes only in the environment** (`deploy/.env`, which is not versioned); never in the code, in
+`application.yml` or in `.env.example`. `MERCADOPAGO_PUBLIC_KEY` is **not** used by Billing: Checkout Pro by redirect
+does not need it. It is only for Mercado Pago Bricks or the JavaScript SDK in the frontend.
+
+### How to test it
+
+- Unit tests (no network, no credentials): `MercadoPagoPaymentGatewayTest` (the preference body, the idempotency
+  key, the bearer token, every status and error, timeouts, against a local HTTP stub), `FakePaymentGatewayTest`,
+  `PaymentsConfigurationTest`, `CheckoutApplicationServiceTest` (building check, reuse, approved, rejected, pending,
+  the same payment twice, wrong reference, amount or currency, cancelled or replaced subscription).
+- `CheckoutFlowIntegrationTest` (PostgreSQL): the whole flow with the fake, one renewal for the same payment, the old
+  card endpoint gone and no column that could hold card data. The Cucumber feature `online-payment.feature` too.
+- With Docker Compose and the fake: `rumi-backend/deploy/scripts/e2e-billing-checkout.sh`.
+- In the sandbox of Mercado Pago (`PAYMENTS_PROVIDER=mercadopago` with test credentials): create the checkout,
+  open `checkoutUrl` **with a test buyer** (Mercado Pago > Tus integraciones > Cuentas de prueba; not your real
+  account) and pay with a test card of Peru from the Mercado Pago documentation. The **holder name** decides the
+  outcome: `APRO` approved, `OTHE` rejected, `CONT` pending (others in the documentation). Then confirm the
+  `payment_id` of the return URL.
+- **Yape stays pending in the sandbox** (it needs a test flow of its own; backlog).
+- One preference against the sandbox, without paying anything (test credentials only; prints the HTTP status, the
+  preference id and the host of the checkout URL, never the token):
+  `MP_CHECK_ACCESS_TOKEN=<test token> ./mvnw -q test -Dtest=MercadoPagoSandboxCheck -Dsurefire.failIfNoSpecifiedTests=false`
+  (`MP_CHECK_AUTO_RETURN=true|false` forces `auto_return`; by default it is decided as for an `http://localhost`
+  frontend, that is, off).
+
+### Signed webhook (designed, not implemented)
+
+Today the payment is confirmed only when the administrator comes back to the frontend. A webhook would also cover a
+pending payment that is approved later and a tab closed before coming back:
+
+- `POST /api/v1/payments/webhooks/mercadopago`, a public route of the gateway (no JWT), with `notification_url` in
+  the preference.
+- Validate `x-signature` (`ts=...,v1=...`): HMAC-SHA256 of `id:{data.id};request-id:{x-request-id};ts:{ts};` with
+  `MERCADOPAGO_WEBHOOK_SECRET`; reject a `ts` older than 5 minutes.
+- Never trust the body: read the payment with `GET /v1/payments/{id}` and apply the same idempotent confirmation.
+
+### Limits
+
+- No webhook yet (above): a pending payment is applied only when the frontend confirms it again.
+- Changing the plan of an active subscription is not supported (`409` when choosing again; backlog).
+- The fake forgets its checkouts on restart; a payment id of a checkout created before the restart is unknown (`422`).
+- No refunds from Rumi; a payment refunded at Mercado Pago before it is confirmed is not applied (`409`).
+
+### Databases created before this change
+
+The card columns are dropped (the payments of the simulated gateway are test data):
+
+```sql
+CREATE TABLE checkouts (
+    id              uuid          PRIMARY KEY,
+    subscription_id uuid          NOT NULL REFERENCES subscriptions (id),
+    provider        varchar(15)   NOT NULL CHECK (provider IN ('FAKE', 'MERCADOPAGO')),
+    preference_id   varchar(100)  NOT NULL,
+    checkout_url    varchar(500)  NOT NULL,
+    amount          numeric(10,2) NOT NULL,
+    currency        char(3)       NOT NULL,
+    status          varchar(10)   NOT NULL CHECK (status IN ('OPEN', 'PAID')),
+    created_at      timestamp     NOT NULL,
+    expires_at      timestamp     NOT NULL
+);
+CREATE INDEX idx_checkouts_subscription ON checkouts (subscription_id, created_at DESC);
+ALTER TABLE payments DROP COLUMN card_brand, DROP COLUMN card_last4, DROP COLUMN idempotency_key;
+ALTER TABLE payments RENAME COLUMN gateway_reference TO provider_payment_id;
+ALTER TABLE payments ADD COLUMN provider varchar(15) NOT NULL DEFAULT 'FAKE'
+    CHECK (provider IN ('FAKE', 'MERCADOPAGO'));
+ALTER TABLE payments ALTER COLUMN provider DROP DEFAULT;
+ALTER TABLE payments ADD COLUMN payment_method varchar(30);
+ALTER TABLE payments ADD UNIQUE (provider, provider_payment_id);
+```
 
 ### Errors
 
@@ -202,24 +293,26 @@ rejected values are never echoed back.
 
 | Status | When |
 |---|---|
-| `400` | Invalid data (`errors` map), malformed body or id, invalid card, `Idempotency-Key` longer than 64 characters |
+| `400` | Invalid data (`errors` map), malformed body, id or payment id |
 | `401` | No valid `X-User-Id` header: the request did not come through the gateway |
-| `402` | The gateway declined the payment |
-| `403` | `X-Role` is not `ADMINISTRATOR` |
-| `404` | Unknown plan, or a subscription that does not exist or belongs to another administrator |
-| `409` | The building already has an open subscription; the subscription is cancelled or replaced; the `Idempotency-Key` belongs to another subscription |
+| `403` | `X-Role` is not `ADMINISTRATOR`, or the building is not in its token when choosing a plan |
+| `404` | Unknown plan, or a subscription that does not exist, belongs to another administrator or whose building is not in the token |
+| `409` | The building already has an open subscription; the subscription is cancelled or replaced; the payment does not match a checkout of the subscription or was refunded |
+| `422` | Mercado Pago does not know the payment id |
+| `502` | Mercado Pago refused the request of Billing (credentials) |
+| `503` | Mercado Pago did not answer; try again |
 
 > **Billing trusts the gateway headers.** The gateway removes any `X-User-Id` and `X-Role` sent by a client and sets
 > them from a valid token, so in a real deployment Billing must only be reachable through the gateway.
 
 ## Known limitations
 
-- **The building is not checked.** Billing does not call Building: `buildingId` is accepted as given, and its
-  ownership cannot be checked yet because the `buildingIds` claim of the token is still empty.
+- **Only the token is checked.** Choosing a plan and paying check that the building is in the token of the
+  administrator; Billing does not call Building to check that it exists. Reading a subscription still checks the
+  owner (T11 moves it to the building).
 - No scheduler moves `ACTIVE` subscriptions to `EXPIRED` or sends renewal reminders.
 - No endpoint cancels a subscription yet (the `CANCELLED` status exists in the model and the schema).
-- The charge runs inside the database transaction, which is fine for the simulated gateway only (see the comment on
-  `BillingApplicationService.pay`).
+- No webhook from Mercado Pago yet (see "Integración con Mercado Pago").
 
 ## API documentation
 
@@ -252,6 +345,7 @@ compose file of `rumi-backend` does it).
 | `BILLING_DB_URL` | `jdbc:postgresql://localhost:5432/billingdb` |
 | `BILLING_DB_USERNAME` | `postgres` |
 | `BILLING_DB_PASSWORD` | `postgres` |
+| `PAYMENTS_PROVIDER`, `MERCADOPAGO_*`, `FRONTEND_BASE_URL` | see "Integración con Mercado Pago" |
 
 Billing does not parse tokens, so it needs no `JWT_SECRET`.
 
@@ -261,7 +355,8 @@ Billing does not parse tokens, so it needs no `JWT_SECRET`.
 ./mvnw test
 ```
 
-Runs the domain and application unit tests, the MockMvc and JPA slice tests, the end-to-end payment flow test and
+Runs the domain and application unit tests, the MockMvc and JPA slice tests, the Mercado Pago adapter against a
+local HTTP stub, the end-to-end checkout flow test and
 the Cucumber scenarios of [`src/test/resources/features`](src/test/resources/features), tagged `@US05`, `@US07` and
 `@US24`. The scenarios are printed to the console and written to `target/cucumber-report.html`.
 
@@ -275,22 +370,23 @@ build fails if the schema and the JPA entities disagree. `src/test/resources/doc
 ```
 com.rumi.billing
 ├── domain
-│   ├── model          Subscription (aggregate root of Payment), Payment, Plan, Money, BillingCycle,
-│   │                  SubscriptionStatus, PaymentStatus, CardDetails, CardBrand
-│   ├── repository     PlanRepository, SubscriptionRepository
-│   └── service        PaymentGatewayClient (Anti-Corruption Layer port), ChargeRequest, GatewayResult,
-│                      DeclineReason
-├── application        BillingApplicationService and its exceptions
+│   ├── model          Subscription (aggregate root of Payment), Payment, Checkout, Plan, Money, BillingCycle,
+│   │                  SubscriptionStatus, PaymentStatus, PaymentProvider
+│   ├── repository     PlanRepository, SubscriptionRepository, CheckoutRepository
+│   └── service        PaymentGateway (Anti-Corruption Layer port), CheckoutRequest, CheckoutSession,
+│                      ProviderPayment and its exceptions
+├── application        BillingApplicationService, CheckoutApplicationService, AdministratorContext and the
+│                      exceptions
 └── infrastructure     OpenAPI and clock configuration
     ├── persistence    JPA entities and repositories
-    ├── payment        SimulatedPaymentGatewayClient
-    └── web            subscription, payment and health endpoints, gateway header resolver, DTOs,
+    ├── payment        FakePaymentGateway, MercadoPagoPaymentGateway, PaymentsProperties, configuration
+    └── web            subscription, checkout and health endpoints, gateway header resolvers, DTOs,
                        problem details
 ```
 
 ## Follow-ups
 
-- Check that the building exists, and that it belongs to the administrator, once IAM fills `buildingIds`.
+- Check the building of the token also when reading a subscription (T11).
 - A scheduler that moves `ACTIVE` to `EXPIRED` and sends a renewal reminder through Notification.
-- A real payment gateway adapter with webhook confirmation.
+- Signed webhook of Mercado Pago (`x-signature`), plan change with an active subscription, real Yape in the sandbox.
 - Cancel subscription endpoint.

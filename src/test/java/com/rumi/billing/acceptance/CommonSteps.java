@@ -15,8 +15,8 @@ import java.time.Instant;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Steps shared by every feature. The gateway is played as rumi-api-gateway does it: a signed-in user is a pair of
- * X-User-Id and X-Role headers.
+ * Steps shared by every feature. The gateway is played as rumi-api-gateway does it: a signed-in user is the
+ * X-User-Id, X-Role and X-Building-Id headers (the buildings it administers).
  */
 public class CommonSteps {
 
@@ -38,6 +38,7 @@ public class CommonSteps {
     @Before
     public void startWithNoSubscriptions() {
         jdbcTemplate.update("DELETE FROM payments");
+        jdbcTemplate.update("DELETE FROM checkouts");
         jdbcTemplate.update("DELETE FROM subscriptions");
         clock.setInstant(Instant.now());
     }

@@ -25,6 +25,13 @@ Feature: Subscription plans
     Then the response status is 409
     And the response is a problem detail with the message "The building already has a subscription that is pending payment or active."
 
+  Scenario: An administrator cannot choose a plan for a building that is not in its token
+    Given "Ana" chose the plan "MONTHLY" for the building "Torre Lima"
+    And the administrator "Rosa" is signed in through the gateway
+    When "Rosa" chooses the plan "ANNUAL" for the building "Torre Lima" without administering it
+    Then the response status is 403
+    And the response is a problem detail with the message "Only an administrator of the building can choose its plan."
+
   Scenario: An unknown plan is not found
     When "Ana" chooses the plan "WEEKLY" for the building "Torre Lima"
     Then the response status is 404
@@ -32,7 +39,7 @@ Feature: Subscription plans
 
   Scenario: A building whose subscription has expired can choose a new plan
     Given "Ana" chose the plan "MONTHLY" for the building "Torre Lima"
-    And "Ana" paid the subscription with the card "4111111111111111"
+    And "Ana" paid the subscription through the checkout
     And 32 days have passed
     When "Ana" chooses the plan "ANNUAL" for the building "Torre Lima"
     Then the response status is 201
