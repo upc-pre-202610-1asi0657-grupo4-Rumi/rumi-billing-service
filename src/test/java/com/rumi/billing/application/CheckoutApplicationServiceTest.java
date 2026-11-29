@@ -74,6 +74,24 @@ class CheckoutApplicationServiceTest {
     }
 
     @Test
+    void theStoredInstantsHaveNoFractionOfASecond() {
+        clock.setInstant(Instant.parse("2026-01-31T15:00:00.122094500Z"));
+        Checkout checkout = service.createCheckout(ADMINISTRATOR, subscription.getId()).checkout();
+        gateway.reports("1001", ProviderPayment.Status.APPROVED, "199.00", "PEN", checkout.getId().toString());
+
+        PaymentConfirmation confirmation = service.confirm(ADMINISTRATOR, subscription.getId(), "1001");
+
+        Checkout stored = checkouts.findById(checkout.getId()).orElseThrow();
+        assertThat(stored.getCreatedAt()).isEqualTo(NOW);
+        assertThat(stored.getExpiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(30)));
+        assertThat(gateway.requests.getFirst().expiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(30)));
+        assertThat(confirmation.payment().orElseThrow().getCreatedAt()).isEqualTo(NOW);
+        Subscription active = subscriptions.findById(subscription.getId()).orElseThrow();
+        assertThat(active.getStartsAt()).contains(NOW);
+        assertThat(active.getExpiresAt()).contains(Instant.parse("2026-02-28T15:00:00Z"));
+    }
+
+    @Test
     void anOpenCheckoutIsReusedUntilItExpires() {
         CheckoutResult first = service.createCheckout(ADMINISTRATOR, subscription.getId());
         clock.advance(Duration.ofMinutes(10));

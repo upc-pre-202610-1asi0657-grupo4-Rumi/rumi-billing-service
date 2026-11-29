@@ -55,7 +55,7 @@ public class BillingApplicationService {
         }
         UUID ownerId = administrator.userId();
         Plan plan = planRepository.findByCode(planCode).orElseThrow(PlanNotFoundException::new);
-        Instant now = clock.instant();
+        Instant now = Timestamps.now(clock);
         Optional<Subscription> open = subscriptionRepository.findOpenByBuildingIdForUpdate(buildingId);
         if (open.isPresent()) {
             Subscription current = open.get();
@@ -74,7 +74,7 @@ public class BillingApplicationService {
     @Transactional(readOnly = true)
     public SubscriptionDetails getSubscription(UUID ownerId, UUID subscriptionId) {
         Subscription subscription = ownedSubscription(ownerId, subscriptionId);
-        return new SubscriptionDetails(subscription, subscription.statusAt(clock.instant()));
+        return new SubscriptionDetails(subscription, subscription.statusAt(Timestamps.now(clock)));
     }
 
     /**

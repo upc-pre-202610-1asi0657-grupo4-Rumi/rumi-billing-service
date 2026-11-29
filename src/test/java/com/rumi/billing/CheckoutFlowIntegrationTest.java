@@ -6,7 +6,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -16,8 +19,9 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -30,12 +34,28 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * The whole Checkout Pro flow on PostgreSQL with the fake provider: choose a plan, create the checkout, come back
  * with the payment id and confirm it twice (one renewal only). The old card endpoint is gone and no table has a
  * column for card data.
+ * <p>
+ * The clock is fixed at an instant with nanoseconds, as Instant.now() gives on Linux: PostgreSQL keeps microseconds
+ * (the driver rounds), so an instant stored without truncating comes back different from the one Billing answered
+ * first, on any operating system.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Import(PostgresTestContainer.class)
+@Import({PostgresTestContainer.class, CheckoutFlowIntegrationTest.ClockWithNanoseconds.class})
 class CheckoutFlowIntegrationTest {
+
+    private static final Instant NOW = Instant.parse("2026-11-29T07:42:06.122094500Z");
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class ClockWithNanoseconds {
+
+        @Bean
+        @Primary
+        Clock clockWithNanoseconds() {
+            return Clock.fixed(NOW, ZoneOffset.UTC);
+        }
+    }
 
     @Autowired
     private MockMvc mockMvc;
@@ -71,12 +91,12 @@ class CheckoutFlowIntegrationTest {
         assertThat(confirmed.path("payment").path("provider").asText()).isEqualTo("FAKE");
         assertThat(confirmed.path("payment").path("providerPaymentId").asText()).isEqualTo(paymentId);
         assertThat(confirmed.path("subscription").path("status").asText()).isEqualTo("ACTIVE");
-        // PostgreSQL keeps microseconds; the first answer still has the nanoseconds of the clock.
-        Instant expiresAt = Instant.parse(confirmed.path("subscription").path("expiresAt").asText())
-                .truncatedTo(ChronoUnit.MICROS);
+        Instant expiresAt = Instant.parse(confirmed.path("subscription").path("expiresAt").asText());
 
         JsonNode again = send(confirm(subscriptionId, paymentId), 200);
-        assertThat(Instant.parse(again.path("subscription").path("expiresAt").asText())).isEqualTo(expiresAt);
+        assertThat(Instant.parse(again.path("subscription").path("expiresAt").asText()))
+                .as("the stored expiry is the one answered first").isEqualTo(expiresAt)
+                .isEqualTo(Instant.parse("2026-12-29T07:42:06Z"));
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM payments WHERE subscription_id = ?::uuid",
                 Integer.class, subscriptionId)).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject("SELECT status FROM checkouts WHERE id = ?::uuid", String.class,

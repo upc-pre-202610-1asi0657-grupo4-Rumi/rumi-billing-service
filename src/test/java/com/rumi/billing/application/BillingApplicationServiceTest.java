@@ -57,6 +57,15 @@ class BillingApplicationServiceTest {
     }
 
     @Test
+    void theStoredInstantsHaveNoFractionOfASecond() {
+        clock.setInstant(Instant.parse("2026-01-31T15:00:00.122094500Z"));
+
+        Subscription subscription = service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "MONTHLY");
+
+        assertThat(subscriptions.stored(subscription.getId()).getCreatedAt()).isEqualTo(NOW);
+    }
+
+    @Test
     void aBuildingThatIsNotInTheTokenOfTheAdministratorCannotChooseAPlan() {
         AdministratorContext ofAnotherBuilding = new AdministratorContext(OWNER_ID, Set.of(UUID.randomUUID()));
 

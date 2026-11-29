@@ -71,7 +71,7 @@ public class CheckoutApplicationService {
      * creates one with the price of the plan.
      */
     public CheckoutResult createCheckout(AdministratorContext administrator, UUID subscriptionId) {
-        Instant now = clock.instant();
+        Instant now = Timestamps.now(clock);
         PaymentProvider provider = gateway.provider();
         Prepared prepared = transactions.execute(status -> {
             Subscription subscription = accessible(administrator, subscriptionId);
@@ -144,7 +144,7 @@ public class CheckoutApplicationService {
             return stored.get();
         }
         Checkout checkout = matchingCheckout(subscription, provider, reported);
-        Instant now = clock.instant();
+        Instant now = Timestamps.now(clock);
         requirePayable(subscription, now);
         Money amount = checkout.getAmount();
         Payment payment;
@@ -212,7 +212,7 @@ public class CheckoutApplicationService {
     }
 
     private SubscriptionDetails details(Subscription subscription) {
-        return new SubscriptionDetails(subscription, subscription.statusAt(clock.instant()));
+        return new SubscriptionDetails(subscription, subscription.statusAt(Timestamps.now(clock)));
     }
 
     private String returnUrl(Subscription subscription) {
