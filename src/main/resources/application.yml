@@ -28,6 +28,9 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USERNAME:guest}
     password: ${RABBITMQ_PASSWORD:guest}
+    # Explicit timeout: a broker that is down fails a connection attempt in 3 s instead of the 60 s of Spring, so
+    # the outbox relay (or the publisher) backs off at once and nothing waits for it.
+    connection-timeout: 3s
     # The outbox relay waits for the broker to confirm each event; an event that no queue receives
     # comes back (mandatory) and stays in the outbox until a consumer has bound its queue.
     publisher-confirm-type: correlated

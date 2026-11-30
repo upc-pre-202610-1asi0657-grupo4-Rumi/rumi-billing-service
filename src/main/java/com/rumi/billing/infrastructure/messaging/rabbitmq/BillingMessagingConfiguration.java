@@ -70,9 +70,8 @@ public class BillingMessagingConfiguration {
     }
 
     /**
-     * The outbox relay publishes on its own connection: while the broker is down, the listeners retrying to connect
-     * never hold it up, so a failed attempt is recorded and backed off at once (and a publisher never blocks the
-     * consumers).
+     * The outbox relay publishes on a connection of its own, apart from the listeners (Spring AMQP recommendation):
+     * flow control of the broker on the publisher never stalls the consumers.
      */
     @Bean
     public RabbitTemplateCustomizer publisherConnection() {

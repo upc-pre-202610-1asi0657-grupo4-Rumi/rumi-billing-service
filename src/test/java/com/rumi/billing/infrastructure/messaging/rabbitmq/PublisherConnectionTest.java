@@ -9,8 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 /**
- * The relay must not wait for the listeners that reconnect while RabbitMQ is down (seen in e2e-building-access: the
- * first failed attempt came after about 12 s instead of 2 s).
+ * The outbox is published on a connection of its own, apart from the listeners (Spring AMQP recommendation).
  */
 class PublisherConnectionTest {
 
