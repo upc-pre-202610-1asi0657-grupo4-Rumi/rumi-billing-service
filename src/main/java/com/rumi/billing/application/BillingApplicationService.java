@@ -1,5 +1,7 @@
 package com.rumi.billing.application;
 
+import com.rumi.billing.domain.event.BillingEventOutbox;
+import com.rumi.billing.domain.event.SubscriptionChanged;
 import com.rumi.billing.domain.model.Payment;
 import com.rumi.billing.domain.model.Plan;
 import com.rumi.billing.domain.model.Subscription;
@@ -28,12 +30,14 @@ public class BillingApplicationService {
 
     private final PlanRepository planRepository;
     private final SubscriptionRepository subscriptionRepository;
+    private final BillingEventOutbox events;
     private final Clock clock;
 
     public BillingApplicationService(PlanRepository planRepository, SubscriptionRepository subscriptionRepository,
-                                     Clock clock) {
+                                     BillingEventOutbox events, Clock clock) {
         this.planRepository = planRepository;
         this.subscriptionRepository = subscriptionRepository;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -63,12 +67,16 @@ public class BillingApplicationService {
                 throw new BuildingAlreadySubscribedException();
             }
             subscriptionRepository.save(current);
+            events.add(SubscriptionChanged.of(current, now));
         }
+        Subscription chosen;
         try {
-            return subscriptionRepository.save(Subscription.choose(UUID.randomUUID(), ownerId, buildingId, plan, now));
+            chosen = subscriptionRepository.save(Subscription.choose(UUID.randomUUID(), ownerId, buildingId, plan, now));
         } catch (DataIntegrityViolationException concurrentChoice) {
             throw new BuildingAlreadySubscribedException();
         }
+        events.add(SubscriptionChanged.of(chosen, now));
+        return chosen;
     }
 
     @Transactional(readOnly = true)

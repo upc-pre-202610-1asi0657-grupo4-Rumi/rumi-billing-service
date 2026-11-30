@@ -103,6 +103,11 @@ class CheckoutFlowIntegrationTest {
                 checkout.path("checkoutId").asText())).isEqualTo("PAID");
         assertThat(send(get("/api/v1/subscriptions/" + subscriptionId + "/payments"), 200))
                 .singleElement().satisfies(payment -> assertThat(payment.has("cardLast4")).isFalse());
+        // T10b: each change was stored in the outbox in its own transaction, once.
+        assertThat(jdbcTemplate.queryForList("SELECT event_type || ' ' || (payload ->> 'status') FROM outbox_events"
+                + " WHERE aggregate_id = ?::uuid", String.class, subscriptionId))
+                .containsExactlyInAnyOrder("SubscriptionChanged PENDING_PAYMENT", "PaymentRecorded APPROVED",
+                        "SubscriptionChanged ACTIVE");
     }
 
     @Test

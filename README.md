@@ -261,6 +261,11 @@ pending payment that is approved later and a tab closed before coming back:
 
 ### Databases created before this change
 
+T10b (outbox, processed events and directory of buildings): apply the three `CREATE TABLE` of `outbox_events`,
+`processed_events` and `building_directory` (with their indexes) from [`docs/schema.sql`](docs/schema.sql). Buildings
+registered before T10b are not in `building_directory` until Building publishes them again (see the backfill in the
+README of `rumi-building-service`).
+
 The card columns are dropped (the payments of the simulated gateway are test data):
 
 ```sql
@@ -305,6 +310,38 @@ rejected values are never echoed back.
 > **Billing trusts the gateway headers.** The gateway removes any `X-User-Id` and `X-Role` sent by a client and sets
 > them from a valid token, so in a real deployment Billing must only be reachable through the gateway.
 
+## Events (T10b)
+
+Billing publishes through a **transactional outbox** (same pattern as `rumi-iam-service`): each event is written in
+`outbox_events` in the transaction that changes the subscription, and a relay publishes it to RabbitMQ with publisher
+confirms, backoff and up to 10 attempts. An event that no queue receives (mandatory) stays in the outbox until its
+consumer has bound its queue. No personal data and no card data in the payloads.
+
+| Event | Exchange / routing key | When | Consumers |
+|---|---|---|---|
+| `SubscriptionChanged` | `rumi.billing.events` / `billing.subscription.changed` | A plan is chosen (`PENDING_PAYMENT`), a payment activates or renews it (`ACTIVE`), or an expired one is stored as `EXPIRED` | IAM (`user_subscriptions`, audit), Building (`building_subscriptions`) |
+| `PaymentRecorded` | `rumi.billing.events` / `billing.payment.recorded` | A payment confirmed by the provider is stored (`APPROVED` or `REJECTED`) | IAM (audit timeline of the owner) |
+| `BuildingRegistered` (consumed) | `rumi.building-management.events` / `building-management.building.registered`, queue `rumi.billing.building-registered` (+ `.dlq`) | A building is registered | Billing keeps `building_directory` (name and administrator), for the platform list of subscriptions (T10d) |
+
+```json
+{"eventId": "5b1d...", "subscriptionId": "9e2f...", "buildingId": "3f1a...", "ownerId": "7d3c...",
+ "planCode": "MONTHLY", "status": "ACTIVE", "startsAt": "2026-11-29T15:02:00Z",
+ "expiresAt": "2026-12-29T15:02:00Z", "occurredAt": "2026-11-29T15:02:00Z"}
+```
+
+```json
+{"eventId": "6c2e...", "paymentId": "a1b2...", "subscriptionId": "9e2f...", "buildingId": "3f1a...",
+ "ownerId": "7d3c...", "amount": 199.00, "currency": "PEN", "status": "APPROVED", "provider": "MERCADOPAGO",
+ "method": "visa", "occurredAt": "2026-11-29T15:02:00Z"}
+```
+
+- An active subscription that reaches `expiresAt` is not stored as expired at once (there is no scheduler), so the
+  consumers compute "active" as `status = ACTIVE` and `expiresAt` in the future.
+- `building_directory` is idempotent by `eventId` (`processed_events`) and an older event never overwrites a newer
+  one. A message without `name` or malformed goes to the dead letter queue. `BuildingAdministratorChanged` arrives with
+  T10d.
+- Published and failed outbox rows are deleted after `OUTBOX_RETENTION` (7 days).
+
 ## Known limitations
 
 - **Only the token is checked.** Choosing a plan and paying check that the building is in the token of the
@@ -334,7 +371,7 @@ curl -H "X-User-Id: 7d3c5b1e-2f4a-4c8e-9b6d-1a2b3c4d5e6f" -H "X-Role: ADMINISTRA
 ```
 
 H2 has no partial index, so in `dev` the "one open subscription per building" rule is enforced by the application
-only.
+only. In `dev` there is no RabbitMQ: the outbox relay and the listener are off.
 
 With PostgreSQL (default profile): create `billingdb` and apply [`docs/schema.sql`](docs/schema.sql) first (the
 compose file of `rumi-backend` does it).
@@ -346,6 +383,8 @@ compose file of `rumi-backend` does it).
 | `BILLING_DB_USERNAME` | `postgres` |
 | `BILLING_DB_PASSWORD` | `postgres` |
 | `PAYMENTS_PROVIDER`, `MERCADOPAGO_*`, `FRONTEND_BASE_URL` | see "Integración con Mercado Pago" |
+| `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD` | `localhost`, `5672`, `guest`, `guest` (T10b) |
+| `MESSAGING_ENABLED`, `OUTBOX_RELAY_ENABLED`, `OUTBOX_RELAY_INTERVAL`, `OUTBOX_RETENTION` | `true`, `true`, `PT2S`, `P7D` |
 
 Billing does not parse tokens, so it needs no `JWT_SECRET`.
 

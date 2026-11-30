@@ -1,5 +1,8 @@
 package com.rumi.billing.application;
 
+import com.rumi.billing.domain.event.BillingEventOutbox;
+import com.rumi.billing.domain.event.PaymentRecorded;
+import com.rumi.billing.domain.event.SubscriptionChanged;
 import com.rumi.billing.domain.model.Checkout;
 import com.rumi.billing.domain.model.Money;
 import com.rumi.billing.domain.model.Payment;
@@ -48,6 +51,7 @@ public class CheckoutApplicationService {
     private final SubscriptionRepository subscriptions;
     private final CheckoutRepository checkouts;
     private final PaymentGateway gateway;
+    private final BillingEventOutbox events;
     private final Clock clock;
     private final TransactionTemplate transactions;
     private final String frontendBaseUrl;
@@ -55,11 +59,12 @@ public class CheckoutApplicationService {
 
     @SuppressWarnings("java:S107")
     public CheckoutApplicationService(SubscriptionRepository subscriptions, CheckoutRepository checkouts,
-                                      PaymentGateway gateway, Clock clock, TransactionTemplate transactions,
-                                      String frontendBaseUrl, Duration checkoutTtl) {
+                                      PaymentGateway gateway, BillingEventOutbox events, Clock clock,
+                                      TransactionTemplate transactions, String frontendBaseUrl, Duration checkoutTtl) {
         this.subscriptions = subscriptions;
         this.checkouts = checkouts;
         this.gateway = gateway;
+        this.events = events;
         this.clock = clock;
         this.transactions = transactions;
         this.frontendBaseUrl = frontendBaseUrl;
@@ -160,6 +165,10 @@ public class CheckoutApplicationService {
             subscription.registerRejectedPayment(payment);
         }
         subscriptions.save(subscription);
+        events.add(PaymentRecorded.of(subscription, payment));
+        if (payment.isApproved()) {
+            events.add(SubscriptionChanged.of(subscription, now));
+        }
         LOGGER.info("Payment {} of {} {} for subscription {} (checkout {})", reported.id(), provider,
                 payment.getStatus(), subscriptionId, checkout.getId());
         return new PaymentConfirmation(outcomeOf(payment), Optional.of(payment), details(subscription), true);

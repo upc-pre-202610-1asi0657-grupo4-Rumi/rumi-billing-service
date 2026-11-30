@@ -38,7 +38,8 @@ class BillingServiceApplicationTest {
     void theSchemaCreatesTheBillingTablesAndSeedsTheTwoPlans() {
         assertThat(jdbcTemplate.queryForList(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name",
-                String.class)).containsExactly("checkouts", "payments", "plans", "subscriptions");
+                String.class)).containsExactly("building_directory", "checkouts", "outbox_events", "payments", "plans",
+                "processed_events", "subscriptions");
         assertThat(jdbcTemplate.queryForList("SELECT code FROM plans ORDER BY price", String.class))
                 .containsExactly("MONTHLY", "ANNUAL");
     }
