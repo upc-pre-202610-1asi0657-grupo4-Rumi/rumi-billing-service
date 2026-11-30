@@ -1,5 +1,6 @@
 package com.rumi.billing.infrastructure.payment;
 
+import com.rumi.billing.domain.event.BillingEventOutbox;
 import com.rumi.billing.application.CheckoutApplicationService;
 import com.rumi.billing.domain.repository.CheckoutRepository;
 import com.rumi.billing.domain.repository.SubscriptionRepository;
@@ -21,9 +22,10 @@ public class CheckoutConfiguration {
     @SuppressWarnings("java:S107")
     public CheckoutApplicationService checkoutApplicationService(SubscriptionRepository subscriptions,
                                                                  CheckoutRepository checkouts, PaymentGateway gateway,
-                                                                 Clock clock, TransactionTemplate transactions,
+                                                                 BillingEventOutbox events, Clock clock,
+                                                                 TransactionTemplate transactions,
                                                                  PaymentsProperties properties) {
-        return new CheckoutApplicationService(subscriptions, checkouts, gateway, clock, transactions,
+        return new CheckoutApplicationService(subscriptions, checkouts, gateway, events, clock, transactions,
                 properties.frontendBaseUrl(), properties.checkoutTtl());
     }
 }

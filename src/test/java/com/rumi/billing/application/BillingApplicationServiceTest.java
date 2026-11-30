@@ -1,5 +1,6 @@
 package com.rumi.billing.application;
 
+import com.rumi.billing.domain.event.SubscriptionChanged;
 import com.rumi.billing.MutableClock;
 import com.rumi.billing.domain.model.BillingFixtures;
 import com.rumi.billing.domain.model.Payment;
@@ -32,11 +33,12 @@ class BillingApplicationServiceTest {
 
     private final InMemorySubscriptionRepository subscriptions = new InMemorySubscriptionRepository();
     private final MutableClock clock = new MutableClock(NOW);
+    private final RecordingBillingEventOutbox outbox = new RecordingBillingEventOutbox();
     private BillingApplicationService service;
 
     @BeforeEach
     void createTheService() {
-        service = new BillingApplicationService(new InMemoryPlanRepository(), subscriptions, clock);
+        service = new BillingApplicationService(new InMemoryPlanRepository(), subscriptions, outbox, clock);
     }
 
     @Test
@@ -112,6 +114,36 @@ class BillingApplicationServiceTest {
         assertThat(subscriptions.stored(first.getId()).getStatus()).isEqualTo(SubscriptionStatus.EXPIRED);
         assertThat(subscriptions.stored(second.getId()).getStatus()).isEqualTo(SubscriptionStatus.PENDING_PAYMENT);
         assertThat(second.getPlan().getCode()).isEqualTo("ANNUAL");
+        assertThat(outbox.of(SubscriptionChanged.class))
+                .extracting(event -> event.subscriptionId() + " " + event.status())
+                .containsExactly(first.getId() + " PENDING_PAYMENT", first.getId() + " EXPIRED",
+                        second.getId() + " PENDING_PAYMENT");
+    }
+
+    @Test
+    void choosingAPlanAnnouncesTheNewSubscriptionWithoutPersonalData() {
+        Subscription chosen = service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "MONTHLY");
+
+        assertThat(outbox.events).singleElement().isInstanceOfSatisfying(SubscriptionChanged.class, event -> {
+            assertThat(event.subscriptionId()).isEqualTo(chosen.getId());
+            assertThat(event.buildingId()).isEqualTo(BUILDING_ID);
+            assertThat(event.ownerId()).isEqualTo(OWNER_ID);
+            assertThat(event.planCode()).isEqualTo("MONTHLY");
+            assertThat(event.status()).isEqualTo("PENDING_PAYMENT");
+            assertThat(event.startsAt()).isNull();
+            assertThat(event.expiresAt()).isNull();
+            assertThat(event.occurredAt()).isEqualTo(NOW);
+        });
+    }
+
+    @Test
+    void aRefusedChoiceAnnouncesNothing() {
+        service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "MONTHLY");
+        outbox.events.clear();
+
+        assertThatThrownBy(() -> service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "ANNUAL"))
+                .isInstanceOf(BuildingAlreadySubscribedException.class);
+        assertThat(outbox.events).isEmpty();
     }
 
     @Test

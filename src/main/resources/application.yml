@@ -23,8 +23,45 @@ spring:
           time_zone: UTC
         type:
           preferred_instant_jdbc_type: TIMESTAMP
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    # The outbox relay waits for the broker to confirm each event; an event that no queue receives
+    # comes back (mandatory) and stays in the outbox until a consumer has bound its queue.
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+    listener:
+      simple:
+        # A failing message is retried a few times (for example, the database is briefly down); after that,
+        # or at once for a message that cannot be applied, it goes to the dead letter queue.
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2
 
 rumi:
+  messaging:
+    # true: the outbox relay publishes to RabbitMQ; false: it only logs the events (dev profile).
+    enabled: ${MESSAGING_ENABLED:true}
+  outbox:
+    relay:
+      enabled: ${OUTBOX_RELAY_ENABLED:true}
+      interval: ${OUTBOX_RELAY_INTERVAL:PT2S}
+      batch-size: 50
+      max-attempts: 10
+      initial-backoff: PT5S
+      max-backoff: PT10M
+      publish-timeout: PT5S
+    cleanup:
+      # Published and failed events are kept this long, then deleted every day at 03:00 (server time).
+      retention: ${OUTBOX_RETENTION:P7D}
+      cron: "0 0 3 * * *"
   # Payments (README, "Integración con Mercado Pago"). Billing never receives card data: the buyer pays on the
   # checkout page of the provider and Billing reads the payment back from it.
   payments:

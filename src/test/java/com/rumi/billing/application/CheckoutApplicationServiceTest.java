@@ -1,5 +1,7 @@
 package com.rumi.billing.application;
 
+import com.rumi.billing.domain.event.PaymentRecorded;
+import com.rumi.billing.domain.event.SubscriptionChanged;
 import com.rumi.billing.MutableClock;
 import com.rumi.billing.domain.model.Checkout;
 import com.rumi.billing.domain.model.Money;
@@ -43,8 +45,9 @@ class CheckoutApplicationServiceTest {
     private final InMemoryCheckoutRepository checkouts = new InMemoryCheckoutRepository();
     private final ScriptedGateway gateway = new ScriptedGateway();
     private final MutableClock clock = new MutableClock(NOW);
+    private final RecordingBillingEventOutbox outbox = new RecordingBillingEventOutbox();
     private final CheckoutApplicationService service = new CheckoutApplicationService(subscriptions, checkouts,
-            gateway, clock, new TransactionTemplate(new NoOpTransactionManager()), "http://localhost:4200",
+            gateway, outbox, clock, new TransactionTemplate(new NoOpTransactionManager()), "http://localhost:4200",
             Duration.ofMinutes(30));
 
     private Subscription subscription;
@@ -141,6 +144,20 @@ class CheckoutApplicationServiceTest {
         assertThat(stored.getStatus()).isEqualTo(SubscriptionStatus.ACTIVE);
         assertThat(stored.getExpiresAt()).contains(Instant.parse("2026-02-28T15:02:00Z"));
         assertThat(checkouts.findById(checkout.getId()).orElseThrow().getStatus()).isEqualTo(Checkout.Status.PAID);
+        assertThat(outbox.of(PaymentRecorded.class)).singleElement().satisfies(event -> {
+            assertThat(event.paymentId()).isEqualTo(confirmation.payment().orElseThrow().getId());
+            assertThat(event.ownerId()).isEqualTo(ADMINISTRATOR.userId());
+            assertThat(event.buildingId()).isEqualTo(BUILDING_ID);
+            assertThat(event.amount()).isEqualByComparingTo("199.00");
+            assertThat(event.currency()).isEqualTo("PEN");
+            assertThat(event.status()).isEqualTo("APPROVED");
+            assertThat(event.method()).isEqualTo("visa");
+        });
+        assertThat(outbox.of(SubscriptionChanged.class)).singleElement().satisfies(event -> {
+            assertThat(event.status()).isEqualTo("ACTIVE");
+            assertThat(event.startsAt()).isEqualTo(Instant.parse("2026-01-31T15:02:00Z"));
+            assertThat(event.expiresAt()).isEqualTo(Instant.parse("2026-02-28T15:02:00Z"));
+        });
     }
 
     @Test
@@ -154,6 +171,8 @@ class CheckoutApplicationServiceTest {
 
         assertThat(again.created()).isFalse();
         assertThat(again.outcome()).isEqualTo(PaymentConfirmation.Outcome.APPROVED);
+        assertThat(outbox.of(PaymentRecorded.class)).as("announced once").hasSize(1);
+        assertThat(outbox.of(SubscriptionChanged.class)).as("announced once").hasSize(1);
         assertThat(subscriptions.stored(subscription.getId()).getExpiresAt()).isEqualTo(expiry);
         assertThat(subscriptions.stored(subscription.getId()).getPayments()).hasSize(1);
         assertThat(gateway.lookups).as("a stored payment is not read again from the provider").isEqualTo(1);
@@ -184,6 +203,8 @@ class CheckoutApplicationServiceTest {
         assertThat(subscriptions.stored(subscription.getId()).getPayments()).singleElement()
                 .satisfies(payment -> assertThat(payment.getStatus()).isEqualTo(PaymentStatus.REJECTED));
         assertThat(checkouts.findById(checkout.getId()).orElseThrow().getStatus()).isEqualTo(Checkout.Status.OPEN);
+        assertThat(outbox.events).singleElement().isInstanceOfSatisfying(PaymentRecorded.class,
+                event -> assertThat(event.status()).isEqualTo("REJECTED"));
     }
 
     @Test

@@ -14,3 +14,17 @@ spring:
   sql:
     init:
       data-locations: classpath:db/dev-plans.sql
+  rabbitmq:
+    listener:
+      simple:
+        # No RabbitMQ in dev.
+        auto-startup: false
+
+rumi:
+  messaging:
+    # No RabbitMQ in dev: the outbox events are only logged, and the relay does not run (FOR UPDATE SKIP LOCKED is
+    # PostgreSQL behavior; dev runs on H2).
+    enabled: false
+  outbox:
+    relay:
+      enabled: false

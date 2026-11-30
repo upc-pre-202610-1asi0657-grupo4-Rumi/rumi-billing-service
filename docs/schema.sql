@@ -59,6 +59,45 @@ CREATE TABLE payments (
 );
 CREATE INDEX idx_payments_subscription ON payments (subscription_id, created_at DESC);
 
+-- Transactional outbox (T10b, same pattern as rumi-iam-service). SubscriptionChanged and PaymentRecorded are written
+-- in the same transaction as the change of the subscription and published later by the relay to rumi.billing.events.
+-- No personal data in the payloads (ids, plan, status, amounts). Published and failed rows are deleted after 7 days.
+CREATE TABLE outbox_events (
+    id              uuid          PRIMARY KEY,
+    event_id        uuid          NOT NULL UNIQUE,
+    aggregate_id    uuid          NOT NULL,
+    event_type      varchar(100)  NOT NULL,
+    payload         jsonb         NOT NULL,
+    occurred_at     timestamp     NOT NULL,
+    published_at    timestamp,
+    attempts        integer       NOT NULL DEFAULT 0,
+    last_error      varchar(1000),
+    next_attempt_at timestamp     NOT NULL,
+    failed_at       timestamp
+);
+CREATE INDEX outbox_events_pending_idx ON outbox_events (next_attempt_at)
+    WHERE published_at IS NULL AND failed_at IS NULL;
+CREATE INDEX outbox_events_published_at_idx ON outbox_events (published_at)
+    WHERE published_at IS NOT NULL;
+CREATE INDEX outbox_events_failed_at_idx ON outbox_events (failed_at)
+    WHERE failed_at IS NOT NULL;
+
+-- Events of other services already applied, by eventId (delivered at least once).
+CREATE TABLE processed_events (
+    event_id     uuid         PRIMARY KEY,
+    event_type   varchar(100) NOT NULL,
+    processed_at timestamp    NOT NULL
+);
+
+-- Local copy of the name and administrator of each building (T10b), fed by BuildingRegistered (and, from T10d,
+-- BuildingAdministratorChanged), for the platform list of subscriptions. updated_at is when the event occurred.
+CREATE TABLE building_directory (
+    building_id      uuid         PRIMARY KEY,
+    name             varchar(150) NOT NULL,
+    administrator_id uuid         NOT NULL,
+    updated_at       timestamp    NOT NULL
+);
+
 -- Reference data. Prices and sensor limits are assumptions of the team.
 -- Prices in PEN with IGV included; hardware and installation are quoted separately.
 INSERT INTO plans (id, code, name, billing_cycle, price, currency, sensor_limit) VALUES
