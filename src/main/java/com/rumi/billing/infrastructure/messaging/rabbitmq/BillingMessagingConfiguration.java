@@ -7,6 +7,7 @@ import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.amqp.core.TopicExchange;
+import org.springframework.boot.autoconfigure.amqp.RabbitTemplateCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -66,5 +67,15 @@ public class BillingMessagingConfiguration {
         return BindingBuilder.bind(buildingRegisteredQueue)
                 .to(buildingManagementEventsExchange)
                 .with(BUILDING_REGISTERED_ROUTING_KEY);
+    }
+
+    /**
+     * The outbox relay publishes on its own connection: while the broker is down, the listeners retrying to connect
+     * never hold it up, so a failed attempt is recorded and backed off at once (and a publisher never blocks the
+     * consumers).
+     */
+    @Bean
+    public RabbitTemplateCustomizer publisherConnection() {
+        return template -> template.setUsePublisherConnection(true);
     }
 }
