@@ -161,6 +161,18 @@ class JpaSubscriptionRepositoryTest {
     }
 
     @Test
+    void findsEverySubscriptionOfABuildingNewestFirstAndNoneOfAnother() {
+        Subscription cancelled = repository.save(stored(buildingId, SubscriptionStatus.CANCELLED));
+        Subscription open = repository.save(Subscription.choose(UUID.randomUUID(), OWNER_ID, buildingId, monthly,
+                NOW.plusSeconds(60)));
+        repository.save(chosen(UUID.randomUUID()));
+
+        assertThat(repository.findByBuildingId(buildingId)).extracting(Subscription::getId)
+                .containsExactly(open.getId(), cancelled.getId());
+        assertThat(repository.findByBuildingId(UUID.randomUUID())).isEmpty();
+    }
+
+    @Test
     void thePartialUniqueIndexRejectsASecondOpenSubscriptionForTheSameBuilding() {
         repository.save(chosen(buildingId));
 

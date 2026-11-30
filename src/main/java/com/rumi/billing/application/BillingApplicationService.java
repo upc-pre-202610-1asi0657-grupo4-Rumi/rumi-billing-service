@@ -79,6 +79,22 @@ public class BillingApplicationService {
         return chosen;
     }
 
+    /**
+     * Every subscription of a building, newest first, with its status as of now: any administrator of the building
+     * (in the token) reads them, not only the one who chose the plan. A building not in the token is refused before
+     * reading anything (403).
+     */
+    @Transactional(readOnly = true)
+    public List<SubscriptionDetails> listSubscriptions(AdministratorContext administrator, UUID buildingId) {
+        if (!administrator.administers(buildingId)) {
+            throw new BuildingAccessDeniedException();
+        }
+        Instant now = Timestamps.now(clock);
+        return subscriptionRepository.findByBuildingId(buildingId).stream()
+                .map(subscription -> new SubscriptionDetails(subscription, subscription.statusAt(now)))
+                .toList();
+    }
+
     @Transactional(readOnly = true)
     public SubscriptionDetails getSubscription(UUID ownerId, UUID subscriptionId) {
         Subscription subscription = ownedSubscription(ownerId, subscriptionId);

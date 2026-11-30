@@ -1,5 +1,6 @@
 package com.rumi.billing.infrastructure.persistence;
 
+import java.util.List;
 import com.rumi.billing.domain.model.Money;
 import com.rumi.billing.domain.model.Payment;
 import com.rumi.billing.domain.model.PaymentProvider;
@@ -33,6 +34,12 @@ public class JpaSubscriptionRepository implements SubscriptionRepository {
     @Override
     public Optional<Subscription> findById(UUID id) {
         return subscriptions.findById(id).map(this::toDomain);
+    }
+
+    @Override
+    public List<Subscription> findByBuildingId(UUID buildingId) {
+        return subscriptions.findByBuildingIdOrderByCreatedAtDescIdDesc(buildingId).stream().map(this::toDomain)
+                .toList();
     }
 
     @Override

@@ -147,6 +147,34 @@ class BillingApplicationServiceTest {
     }
 
     @Test
+    void listsTheSubscriptionsOfABuildingNewestFirstWithTheirStatusAsOfNow() {
+        Subscription first = service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "MONTHLY");
+        pay(first.getId());
+        clock.setInstant(Instant.parse("2026-02-28T15:00:00Z"));
+        Subscription second = service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "ANNUAL");
+        AdministratorContext anotherAdministrator = new AdministratorContext(UUID.randomUUID(), Set.of(BUILDING_ID));
+
+        List<SubscriptionDetails> listed = service.listSubscriptions(anotherAdministrator, BUILDING_ID);
+
+        assertThat(listed).extracting(details -> details.subscription().getId())
+                .containsExactly(second.getId(), first.getId());
+        assertThat(listed).extracting(SubscriptionDetails::status)
+                .containsExactly(SubscriptionStatus.PENDING_PAYMENT, SubscriptionStatus.EXPIRED);
+    }
+
+    @Test
+    void aBuildingThatIsNotInTheTokenIsRefusedAndOneWithoutPlansIsEmpty() {
+        service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "MONTHLY");
+        UUID otherBuilding = UUID.randomUUID();
+
+        assertThatThrownBy(() -> service.listSubscriptions(
+                new AdministratorContext(OWNER_ID, Set.of(otherBuilding)), BUILDING_ID))
+                .isInstanceOf(BuildingAccessDeniedException.class);
+        assertThat(service.listSubscriptions(new AdministratorContext(OWNER_ID, Set.of(otherBuilding)),
+                otherBuilding)).isEmpty();
+    }
+
+    @Test
     void readsTheSubscriptionOfItsOwnerOnly() {
         Subscription subscription = service.chooseSubscription(ADMINISTRATOR, BUILDING_ID, "MONTHLY");
 

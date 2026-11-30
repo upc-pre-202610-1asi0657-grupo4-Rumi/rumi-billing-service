@@ -1,5 +1,6 @@
 package com.rumi.billing.infrastructure.web;
 
+import org.springframework.web.bind.annotation.RequestParam;
 import com.rumi.billing.application.AdministratorContext;
 import com.rumi.billing.application.BillingApplicationService;
 import com.rumi.billing.domain.model.Subscription;
@@ -126,6 +127,32 @@ public class SubscriptionController {
                 .buildAndExpand(subscription.getId()).toUri();
         return ResponseEntity.created(location)
                 .body(SubscriptionResponse.from(subscription, subscription.getStatus()));
+    }
+
+    @Operation(summary = "List the subscriptions of a building",
+            description = "The open subscription of the building and its history, newest first, each with its status "
+                    + "as of now. For any administrator of the building (in its token); another building gets 403."
+                    + GATEWAY_NOTE)
+    @ApiResponse(responseCode = "200", description = "The subscriptions; empty if the building never chose a plan",
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                    array = @ArraySchema(schema = @Schema(implementation = SubscriptionResponse.class)),
+                    examples = @ExampleObject(name = "One active", value = "[" + SUBSCRIPTION_EXAMPLE + "]")))
+    @ApiResponse(responseCode = "400", description = "buildingId is missing or not a UUID",
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "403", description = "The building is not in the token of the administrator",
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ProblemDetail.class)))
+    @GatewayHeaders
+    @GetMapping
+    public List<SubscriptionResponse> listByBuilding(
+            @Parameter(hidden = true) @CurrentAdministrator AdministratorContext administrator,
+            @Parameter(description = "Id of the building", example = "3f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+                    required = true)
+            @RequestParam UUID buildingId
+    ) {
+        return billingService.listSubscriptions(administrator, buildingId).stream()
+                .map(SubscriptionResponse::from).toList();
     }
 
     @Operation(summary = "Read a subscription",

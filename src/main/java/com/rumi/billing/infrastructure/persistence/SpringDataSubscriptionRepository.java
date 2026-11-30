@@ -1,5 +1,6 @@
 package com.rumi.billing.infrastructure.persistence;
 
+import java.util.List;
 import com.rumi.billing.domain.model.SubscriptionStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -12,6 +13,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface SpringDataSubscriptionRepository extends JpaRepository<SubscriptionJpaEntity, UUID> {
+
+    List<SubscriptionJpaEntity> findByBuildingIdOrderByCreatedAtDescIdDesc(UUID buildingId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from SubscriptionJpaEntity s where s.id = :id")
