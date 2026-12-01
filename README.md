@@ -211,6 +211,7 @@ local stub. 401, 403 and 400 from Mercado Pago are answered `502` (misconfigured
 | `MERCADOPAGO_CHECKOUT_URL` | `sandbox` | `sandbox` returns `sandbox_init_point`, `production` returns `init_point` |
 | `MERCADOPAGO_AUTO_RETURN` | not set | `true` or `false` wins. Not set (or empty): on only when `FRONTEND_BASE_URL` is a public HTTPS URL (see below) |
 | `FRONTEND_BASE_URL` | `http://localhost:4200` | Base of the return URL `/building/<id>/billing/result` |
+| `MERCADOPAGO_WEBHOOK_SECRET` | empty | Secret key of the *Webhooks* section; without it the webhook answers `401` (see "Signed webhook") |
 
 **auto_return and localhost.** With `auto_return` Mercado Pago sends the buyer back to the frontend at once after an
 approved payment, but it does not accept a local back URL: checked in the sandbox on 2026-11-29, a preference with
@@ -248,16 +249,34 @@ does not need it. It is only for Mercado Pago Bricks or the JavaScript SDK in th
   (`MP_CHECK_AUTO_RETURN=true|false` forces `auto_return`; by default it is decided as for an `http://localhost`
   frontend, that is, off).
 
-### Signed webhook (designed, not implemented)
+### Signed webhook
 
-Today the payment is confirmed only when the administrator comes back to the frontend. A webhook would also cover a
-pending payment that is approved later and a tab closed before coming back:
+The payment is confirmed when the administrator comes back to the frontend (`checkout/confirm`) and also when Mercado
+Pago notifies it. The webhook covers a pending payment that is approved later and a tab closed before coming back.
 
-- `POST /api/v1/payments/webhooks/mercadopago`, a public route of the gateway (no JWT), with `notification_url` in
-  the preference.
-- Validate `x-signature` (`ts=...,v1=...`): HMAC-SHA256 of `id:{data.id};request-id:{x-request-id};ts:{ts};` with
-  `MERCADOPAGO_WEBHOOK_SECRET`; reject a `ts` older than 5 minutes.
-- Never trust the body: read the payment with `GET /v1/payments/{id}` and apply the same idempotent confirmation.
+- `POST /api/v1/payments/webhooks/mercadopago?data.id=<payment id>&type=payment`, a **public route** of the gateway
+  (no JWT). Every notification must carry `x-signature: ts=<ts>,v1=<hex>` and `x-request-id`.
+- `v1` is the HMAC-SHA256 of `id:<data.id>;request-id:<x-request-id>;ts:<ts>;` with `MERCADOPAGO_WEBHOOK_SECRET`
+  (an alphanumeric `data.id` is signed in lower case). It is compared in constant time, and a `ts` older or newer than
+  5 minutes (`rumi.payments.webhook.tolerance`) is refused, so a captured notification cannot be replayed.
+- The body is never trusted: Billing reads the payment with `GET /v1/payments/{id}`, finds its checkout by the
+  external reference and applies the same idempotent confirmation as `checkout/confirm`. The same payment notified
+  twice, or notified and confirmed by the buyer, is applied once.
+
+| Case | Answer |
+|---|---|
+| Valid signature, payment approved or rejected of a checkout of Rumi | `200` (applied, or already applied) |
+| Valid signature, payment pending or refunded, not of a checkout of Rumi, or another amount or currency | `200`, nothing stored |
+| Valid signature, notification of another type (for example `merchant_order`) | `200`, ignored |
+| Signature missing, wrong, of another payment, older than 5 minutes, or `MERCADOPAGO_WEBHOOK_SECRET` not set | `401` |
+| Mercado Pago does not know the payment id | `422` |
+| Mercado Pago did not answer | `503` (Mercado Pago retries the notification) |
+
+**How to turn it on.** In the application of Mercado Pago, section *Webhooks*: URL
+`https://<public API domain>/api/v1/payments/webhooks/mercadopago`, event *Pagos*. Copy the *secret key* it shows to
+`MERCADOPAGO_WEBHOOK_SECRET` (only in the environment, never in a file). Without it every notification answers `401`
+and payments are still confirmed when the buyer comes back. Mercado Pago needs a public HTTPS URL, so it can be
+tested end to end only on the AWS deployment.
 
 ### Limits
 
@@ -356,7 +375,6 @@ consumer has bound its queue. No personal data and no card data in the payloads.
   owner (T11 moves it to the building).
 - No scheduler moves `ACTIVE` subscriptions to `EXPIRED` or sends renewal reminders.
 - No endpoint cancels a subscription yet (the `CANCELLED` status exists in the model and the schema).
-- No webhook from Mercado Pago yet (see "Integración con Mercado Pago").
 
 ## API documentation
 
@@ -434,5 +452,5 @@ com.rumi.billing
 
 - Check the building of the token also when reading a subscription (T11).
 - A scheduler that moves `ACTIVE` to `EXPIRED` and sends a renewal reminder through Notification.
-- Signed webhook of Mercado Pago (`x-signature`), plan change with an active subscription, real Yape in the sandbox.
+- Plan change with an active subscription, real Yape in the sandbox.
 - Cancel subscription endpoint.

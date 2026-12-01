@@ -16,7 +16,7 @@ import java.time.Clock;
  * auto_return is decided here (see {@link PaymentsProperties#autoReturn()}).
  */
 @Configuration
-@EnableConfigurationProperties(PaymentsProperties.class)
+@EnableConfigurationProperties({PaymentsProperties.class, WebhookProperties.class})
 public class PaymentsConfiguration {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PaymentsConfiguration.class);
@@ -29,6 +29,15 @@ public class PaymentsConfiguration {
             default -> throw new IllegalStateException(
                     "Unknown rumi.payments.provider '" + properties.provider() + "'; expected fake or mercadopago");
         };
+    }
+
+    @Bean
+    public MercadoPagoWebhookSignature mercadoPagoWebhookSignature(WebhookProperties webhook, Clock clock) {
+        if (!webhook.configured()) {
+            LOGGER.info("MERCADOPAGO_WEBHOOK_SECRET is not set: the Mercado Pago webhook refuses every notification "
+                    + "and payments are confirmed only when the buyer comes back to Rumi.");
+        }
+        return new MercadoPagoWebhookSignature(webhook.secret(), webhook.tolerance(), clock);
     }
 
     private static MercadoPagoPaymentGateway mercadoPago(PaymentsProperties properties, ObjectMapper objectMapper) {
