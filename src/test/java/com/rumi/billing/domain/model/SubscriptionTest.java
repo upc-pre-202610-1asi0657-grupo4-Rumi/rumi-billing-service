@@ -158,6 +158,39 @@ class SubscriptionTest {
     }
 
     @Test
+    void aPlatformCorrectionCanExtendAnActiveExpiryButNeverShortenIt() {
+        Subscription subscription = chosen(MONTHLY);
+        subscription.registerApprovedPayment(approvedPayment(subscription, NOW), NOW);
+        Instant currentExpiry = subscription.getExpiresAt().orElseThrow();
+        Instant extendedExpiry = currentExpiry.plus(Duration.ofDays(30));
+
+        subscription.extendExpiry(extendedExpiry, NOW);
+
+        assertThat(subscription.getStatus()).isEqualTo(SubscriptionStatus.ACTIVE);
+        assertThat(subscription.getExpiresAt()).contains(extendedExpiry);
+        assertThatThrownBy(() -> subscription.extendExpiry(currentExpiry, NOW))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("New expiry must be after the current expiry and now");
+    }
+
+    @Test
+    void aPlatformCanCancelPendingOrActiveButNotAlreadyClosedSubscriptions() {
+        Subscription pending = chosen(MONTHLY);
+        pending.cancelByPlatform();
+        assertThat(pending.getStatus()).isEqualTo(SubscriptionStatus.CANCELLED);
+        assertThat(pending.isOpen()).isFalse();
+
+        Subscription active = chosen(MONTHLY);
+        active.registerApprovedPayment(approvedPayment(active, NOW), NOW);
+        active.cancelByPlatform();
+        assertThat(active.getStatus()).isEqualTo(SubscriptionStatus.CANCELLED);
+
+        assertThatThrownBy(() -> active.cancelByPlatform())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Only a pending or active subscription can be cancelled");
+    }
+
+    @Test
     void rejectsAPaymentOfAnotherSubscriptionOrWithTheWrongStatus() {
         Subscription subscription = chosen(MONTHLY);
         Subscription other = Subscription.choose(UUID.randomUUID(), OWNER_ID, UUID.randomUUID(), MONTHLY, NOW);

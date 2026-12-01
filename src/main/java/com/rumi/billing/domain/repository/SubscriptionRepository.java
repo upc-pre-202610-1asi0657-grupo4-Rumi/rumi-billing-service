@@ -4,7 +4,10 @@ import java.util.List;
 import com.rumi.billing.domain.model.Payment;
 import com.rumi.billing.domain.model.PaymentProvider;
 import com.rumi.billing.domain.model.Subscription;
+import com.rumi.billing.domain.model.SubscriptionStatus;
+import com.rumi.billing.domain.model.SubscriptionSearchResult;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -17,6 +20,9 @@ public interface SubscriptionRepository {
 
     /** Every subscription of the building, the open one and its history, newest first. */
     List<Subscription> findByBuildingId(UUID buildingId);
+
+    /** Paged platform search; ACTIVE and EXPIRED filters use status as of {@code now}. */
+    SubscriptionSearchResult findForPlatform(SubscriptionStatus status, UUID buildingId, Instant now, int page, int size);
 
     /**
      * Loads the subscription and locks its row until the transaction ends, so that two payments of the same

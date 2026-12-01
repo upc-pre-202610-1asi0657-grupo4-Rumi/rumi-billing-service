@@ -4,9 +4,11 @@ import com.rumi.billing.application.BuildingAccessDeniedException;
 import com.rumi.billing.application.BuildingAlreadySubscribedException;
 import com.rumi.billing.application.CheckoutMismatchException;
 import com.rumi.billing.application.PlanNotFoundException;
+import com.rumi.billing.application.PlatformAdminRequiredException;
 import com.rumi.billing.application.ProviderPaymentNotFoundException;
 import com.rumi.billing.application.SubscriptionNotFoundException;
 import com.rumi.billing.application.SubscriptionNotPayableException;
+import com.rumi.billing.application.SubscriptionCorrectionConflictException;
 import com.rumi.billing.domain.service.PaymentGatewayMisconfiguredException;
 import com.rumi.billing.domain.service.PaymentGatewayUnavailableException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -64,12 +66,18 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, exception.getMessage());
     }
 
+    @ExceptionHandler({NotPlatformActorException.class, PlatformAdminRequiredException.class})
+    public ProblemDetail handlePlatformForbidden(RuntimeException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, exception.getMessage());
+    }
+
     @ExceptionHandler({PlanNotFoundException.class, SubscriptionNotFoundException.class})
     public ProblemDetail handleNotFound(RuntimeException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, exception.getMessage());
     }
 
     @ExceptionHandler({BuildingAlreadySubscribedException.class, SubscriptionNotPayableException.class,
+            SubscriptionCorrectionConflictException.class,
             CheckoutMismatchException.class})
     public ProblemDetail handleConflict(RuntimeException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());

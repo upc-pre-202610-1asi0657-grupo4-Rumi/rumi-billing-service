@@ -5,6 +5,8 @@ import java.util.Comparator;
 import com.rumi.billing.domain.model.Payment;
 import com.rumi.billing.domain.model.PaymentProvider;
 import com.rumi.billing.domain.model.Subscription;
+import com.rumi.billing.domain.model.SubscriptionSearchResult;
+import com.rumi.billing.domain.model.SubscriptionStatus;
 import com.rumi.billing.domain.repository.SubscriptionRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 
@@ -12,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.time.Instant;
 
 /**
  * Keeps copies of the aggregates, so that a change is only seen after {@link #save}, and checks the same unique
@@ -41,6 +44,21 @@ public class InMemorySubscriptionRepository implements SubscriptionRepository {
                 .sorted(Comparator.comparing(Subscription::getCreatedAt).reversed())
                 .map(InMemorySubscriptionRepository::copy)
                 .toList();
+    }
+
+    @Override
+    public SubscriptionSearchResult findForPlatform(SubscriptionStatus status, UUID buildingId, Instant now,
+                                                    int page, int size) {
+        List<Subscription> matching = subscriptions.values().stream()
+                .filter(subscription -> buildingId == null || subscription.getBuildingId().equals(buildingId))
+                .filter(subscription -> status == null || subscription.statusAt(now) == status)
+                .sorted(Comparator.comparing(Subscription::getCreatedAt).reversed()
+                        .thenComparing(Subscription::getId, Comparator.reverseOrder()))
+                .toList();
+        int start = Math.min(page * size, matching.size());
+        int end = Math.min(start + size, matching.size());
+        return new SubscriptionSearchResult(matching.subList(start, end).stream()
+                .map(InMemorySubscriptionRepository::copy).toList(), matching.size());
     }
 
     @Override
