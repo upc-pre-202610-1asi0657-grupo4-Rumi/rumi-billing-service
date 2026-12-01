@@ -2,7 +2,7 @@
     "openapi": "3.1.0",
     "info": {
         "title": "Rumi Billing Service API",
-        "description": "REST API of the Billing bounded context. Skeleton: only the health endpoint exists; functionality is planned for later sprints.",
+        "description": "REST API of the Billing bounded context: subscription plans (US05), subscription status with the payment history (US07) and online payment through a simulated payment gateway (US24). Every route is for administrators and is called through the API gateway, which sets the X-User-Id and X-Role headers.",
         "version": "0.1.0"
     },
     "servers": [
@@ -15,9 +15,1030 @@
         {
             "name": "Health",
             "description": "Liveness of the service skeleton"
+        },
+        {
+            "name": "Subscriptions",
+            "description": "Subscription plans (US05) and subscription status (US07)"
+        },
+        {
+            "name": "Checkout",
+            "description": "Online payment of a subscription with Mercado Pago Checkout Pro (US24)"
         }
     ],
     "paths": {
+        "/api/v1/subscriptions": {
+            "get": {
+                "tags": [
+                    "Subscriptions"
+                ],
+                "summary": "List the subscriptions of a building",
+                "description": "The open subscription of the building and its history, newest first, each with its status as of now. For any administrator of the building (in its token); another building gets 403. Call it through the API gateway with 'Authorization: Bearer <token>' of an administrator; the gateway sets X-User-Id and X-Role.",
+                "operationId": "listByBuilding",
+                "parameters": [
+                    {
+                        "name": "buildingId",
+                        "in": "query",
+                        "description": "Id of the building",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "example": "3f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+                    },
+                    {
+                        "name": "X-User-Id",
+                        "in": "header",
+                        "description": "Id of the signed-in administrator, set by the API gateway from the token; clients do not send it",
+                        "required": true,
+                        "example": "7d3c5b1e-2f4a-4c8e-9b6d-1a2b3c4d5e6f"
+                    },
+                    {
+                        "name": "X-Role",
+                        "in": "header",
+                        "description": "Role of the signed-in user, set by the API gateway from the token; it must be ADMINISTRATOR",
+                        "required": true,
+                        "example": "ADMINISTRATOR"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The subscriptions; empty if the building never chose a plan",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/SubscriptionResponse"
+                                    }
+                                },
+                                "examples": {
+                                    "One active": {
+                                        "description": "One active",
+                                        "value": [
+                                            {
+                                                "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+                                                "buildingId": "3f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+                                                "plan": {
+                                                    "id": "0b5c0f3e-4c5a-4f0e-9a51-2a6f2f7b1001",
+                                                    "code": "MONTHLY",
+                                                    "name": "Plan mensual",
+                                                    "billingCycle": "MONTHLY",
+                                                    "price": 199.0,
+                                                    "currency": "PEN",
+                                                    "sensorLimit": 10
+                                                },
+                                                "status": "ACTIVE",
+                                                "startsAt": "2026-11-21T15:05:00Z",
+                                                "expiresAt": "2026-12-21T15:05:00Z",
+                                                "createdAt": "2026-11-21T15:00:00Z"
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "buildingId is missing or not a UUID",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The signed-in user is not an administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Resident": {
+                                        "description": "Resident",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Forbidden",
+                                            "status": 403,
+                                            "detail": "Only an administrator can manage subscriptions and payments.",
+                                            "instance": "/api/v1/subscriptions/plans"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "The request did not come through the gateway with a valid token",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Missing X-User-Id": {
+                                        "description": "Missing X-User-Id",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Unauthorized",
+                                            "status": 401,
+                                            "detail": "The request has no valid X-User-Id header. Call this endpoint through the API gateway with a valid token.",
+                                            "instance": "/api/v1/subscriptions/plans"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "tags": [
+                    "Subscriptions"
+                ],
+                "summary": "Choose a plan for a building",
+                "description": "US05. Creates the subscription of the building as PENDING_PAYMENT; an approved payment (Checkout Pro, POST /api/v1/subscriptions/{id}/checkout) activates it. A building can have only one subscription that is pending payment or active; an active one past its expiry is closed as EXPIRED and the building may choose again. The building must be in the token of the administrator (X-Building-Id, set by the gateway); otherwise 403. Call it through the API gateway with 'Authorization: Bearer <token>' of an administrator; the gateway sets X-User-Id and X-Role.",
+                "operationId": "choose",
+                "parameters": [
+                    {
+                        "name": "X-User-Id",
+                        "in": "header",
+                        "description": "Id of the signed-in administrator, set by the API gateway from the token; clients do not send it",
+                        "required": true,
+                        "example": "7d3c5b1e-2f4a-4c8e-9b6d-1a2b3c4d5e6f"
+                    },
+                    {
+                        "name": "X-Role",
+                        "in": "header",
+                        "description": "Role of the signed-in user, set by the API gateway from the token; it must be ADMINISTRATOR",
+                        "required": true,
+                        "example": "ADMINISTRATOR"
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ChooseSubscriptionRequest"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "description": "The subscription was created; Location points to it",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SubscriptionResponse"
+                                },
+                                "examples": {
+                                    "Pending payment": {
+                                        "description": "Pending payment",
+                                        "value": {
+                                            "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+                                            "buildingId": "3f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+                                            "plan": {
+                                                "id": "0b5c0f3e-4c5a-4f0e-9a51-2a6f2f7b1001",
+                                                "code": "MONTHLY",
+                                                "name": "Plan mensual",
+                                                "billingCycle": "MONTHLY",
+                                                "price": 199.0,
+                                                "currency": "PEN",
+                                                "sensorLimit": 10
+                                            },
+                                            "status": "PENDING_PAYMENT",
+                                            "startsAt": null,
+                                            "expiresAt": null,
+                                            "createdAt": "2026-11-21T15:00:00Z"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid data; field errors are listed in 'errors'",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Missing fields": {
+                                        "description": "Missing fields",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Bad Request",
+                                            "status": 400,
+                                            "detail": "Invalid request content.",
+                                            "instance": "/api/v1/subscriptions",
+                                            "errors": {
+                                                "buildingId": "must not be null",
+                                                "planCode": "must not be blank"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The plan does not exist",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Unknown plan": {
+                                        "description": "Unknown plan",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Not Found",
+                                            "status": 404,
+                                            "detail": "The plan does not exist.",
+                                            "instance": "/api/v1/subscriptions"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The building already has a subscription pending payment or active",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Already subscribed": {
+                                        "description": "Already subscribed",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Conflict",
+                                            "status": 409,
+                                            "detail": "The building already has a subscription that is pending payment or active.",
+                                            "instance": "/api/v1/subscriptions"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "The request did not come through the gateway with a valid token",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Missing X-User-Id": {
+                                        "description": "Missing X-User-Id",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Unauthorized",
+                                            "status": 401,
+                                            "detail": "The request has no valid X-User-Id header. Call this endpoint through the API gateway with a valid token.",
+                                            "instance": "/api/v1/subscriptions/plans"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The signed-in user is not an administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Resident": {
+                                        "description": "Resident",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Forbidden",
+                                            "status": 403,
+                                            "detail": "Only an administrator can manage subscriptions and payments.",
+                                            "instance": "/api/v1/subscriptions/plans"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/subscriptions/{subscriptionId}/checkout": {
+            "post": {
+                "tags": [
+                    "Checkout"
+                ],
+                "summary": "Create the checkout page to pay a subscription",
+                "description": "US24. Creates a Mercado Pago Checkout Pro preference with the price of the plan, taken from the database (the request has no body), in PEN, and returns the URL the frontend redirects to. Mercado Pago sends the browser back to <FRONTEND_BASE_URL>/building/<building id>/billing/result?status=...&payment_id=... An open checkout of the subscription is reused until it expires (200). Only an administrator of the building of the subscription can call it. Call it through the API gateway with 'Authorization: Bearer <token>' of an administrator; the gateway sets X-User-Id and X-Role.",
+                "operationId": "createCheckout",
+                "parameters": [
+                    {
+                        "name": "subscriptionId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "X-Building-Id",
+                        "in": "header",
+                        "description": "Buildings of the signed-in administrator (the buildingIds claim), comma separated, set by the API gateway; clients do not send it",
+                        "example": "3f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+                    },
+                    {
+                        "name": "X-User-Id",
+                        "in": "header",
+                        "description": "Id of the signed-in administrator, set by the API gateway from the token; clients do not send it",
+                        "required": true,
+                        "example": "7d3c5b1e-2f4a-4c8e-9b6d-1a2b3c4d5e6f"
+                    },
+                    {
+                        "name": "X-Role",
+                        "in": "header",
+                        "description": "Role of the signed-in user, set by the API gateway from the token; it must be ADMINISTRATOR",
+                        "required": true,
+                        "example": "ADMINISTRATOR"
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "A checkout page was created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CheckoutResponse"
+                                }
+                            }
+                        }
+                    },
+                    "200": {
+                        "description": "The open checkout page of the subscription is reused",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CheckoutResponse"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The subscription is cancelled or replaced",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "The request did not come through the gateway with a valid token",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Unauthorized",
+                                    "status": 401,
+                                    "detail": "The request has no valid X-User-Id header. Call this endpoint through the API gateway with a valid token.",
+                                    "instance": "/api/v1/subscriptions/plans"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The signed-in user is not an administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Forbidden",
+                                    "status": 403,
+                                    "detail": "Only an administrator can manage subscriptions and payments.",
+                                    "instance": "/api/v1/subscriptions/plans"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The subscription does not exist or its building is not in the token of the administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Not Found",
+                                    "status": 404,
+                                    "detail": "The subscription does not exist.",
+                                    "instance": "/api/v1/subscriptions/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+                                }
+                            }
+                        }
+                    },
+                    "502": {
+                        "description": "The payment provider refused the request of Billing (misconfigured credentials)",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "The payment provider did not answer; try again",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/subscriptions/{subscriptionId}/checkout/confirm": {
+            "post": {
+                "tags": [
+                    "Checkout"
+                ],
+                "summary": "Confirm a payment when the administrator comes back from the checkout page",
+                "description": "US24. Reads the payment from Mercado Pago (the status of the return URL is not trusted), checks that it belongs to a checkout of this subscription with its amount and currency, and: approved activates or renews the subscription (200); rejected is recorded (200, status REJECTED); pending or in process stores nothing (202, confirm again later). The same payment id sent again answers the stored result and never renews twice. Call it through the API gateway with 'Authorization: Bearer <token>' of an administrator; the gateway sets X-User-Id and X-Role.",
+                "operationId": "confirm",
+                "parameters": [
+                    {
+                        "name": "subscriptionId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "X-Building-Id",
+                        "in": "header",
+                        "description": "Buildings of the signed-in administrator (the buildingIds claim), comma separated, set by the API gateway; clients do not send it",
+                        "example": "3f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+                    },
+                    {
+                        "name": "X-User-Id",
+                        "in": "header",
+                        "description": "Id of the signed-in administrator, set by the API gateway from the token; clients do not send it",
+                        "required": true,
+                        "example": "7d3c5b1e-2f4a-4c8e-9b6d-1a2b3c4d5e6f"
+                    },
+                    {
+                        "name": "X-Role",
+                        "in": "header",
+                        "description": "Role of the signed-in user, set by the API gateway from the token; it must be ADMINISTRATOR",
+                        "required": true,
+                        "example": "ADMINISTRATOR"
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ConfirmPaymentRequest"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "The payment was approved or rejected",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentConfirmationResponse"
+                                }
+                            }
+                        }
+                    },
+                    "202": {
+                        "description": "The payment is pending; nothing was stored",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaymentConfirmationResponse"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "The payment id is missing or malformed",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The payment does not match a checkout of this subscription (reference, amount or currency), was refunded, or the subscription is cancelled or replaced",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "The payment provider does not know the payment id",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "The request did not come through the gateway with a valid token",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Unauthorized",
+                                    "status": 401,
+                                    "detail": "The request has no valid X-User-Id header. Call this endpoint through the API gateway with a valid token.",
+                                    "instance": "/api/v1/subscriptions/plans"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The signed-in user is not an administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Forbidden",
+                                    "status": 403,
+                                    "detail": "Only an administrator can manage subscriptions and payments.",
+                                    "instance": "/api/v1/subscriptions/plans"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The subscription does not exist or its building is not in the token of the administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Not Found",
+                                    "status": 404,
+                                    "detail": "The subscription does not exist.",
+                                    "instance": "/api/v1/subscriptions/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+                                }
+                            }
+                        }
+                    },
+                    "502": {
+                        "description": "The payment provider refused the request of Billing (misconfigured credentials)",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "The payment provider did not answer; try again",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/subscriptions/{subscriptionId}": {
+            "get": {
+                "tags": [
+                    "Subscriptions"
+                ],
+                "summary": "Read a subscription",
+                "description": "US07. The plan, status and expiry of a subscription of the signed-in administrator. A subscription of another administrator gets the same 404 as one that does not exist. Call it through the API gateway with 'Authorization: Bearer <token>' of an administrator; the gateway sets X-User-Id and X-Role.",
+                "operationId": "get",
+                "parameters": [
+                    {
+                        "name": "subscriptionId",
+                        "in": "path",
+                        "description": "Id of the subscription",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "example": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+                    },
+                    {
+                        "name": "X-User-Id",
+                        "in": "header",
+                        "description": "Id of the signed-in administrator, set by the API gateway from the token; clients do not send it",
+                        "required": true,
+                        "example": "7d3c5b1e-2f4a-4c8e-9b6d-1a2b3c4d5e6f"
+                    },
+                    {
+                        "name": "X-Role",
+                        "in": "header",
+                        "description": "Role of the signed-in user, set by the API gateway from the token; it must be ADMINISTRATOR",
+                        "required": true,
+                        "example": "ADMINISTRATOR"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The subscription",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SubscriptionResponse"
+                                },
+                                "examples": {
+                                    "Active": {
+                                        "description": "Active",
+                                        "value": {
+                                            "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+                                            "buildingId": "3f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+                                            "plan": {
+                                                "id": "0b5c0f3e-4c5a-4f0e-9a51-2a6f2f7b1001",
+                                                "code": "MONTHLY",
+                                                "name": "Plan mensual",
+                                                "billingCycle": "MONTHLY",
+                                                "price": 199.0,
+                                                "currency": "PEN",
+                                                "sensorLimit": 10
+                                            },
+                                            "status": "ACTIVE",
+                                            "startsAt": "2026-11-21T15:05:00Z",
+                                            "expiresAt": "2026-12-21T15:05:00Z",
+                                            "createdAt": "2026-11-21T15:00:00Z"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The subscription does not exist or belongs to another administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Not found": {
+                                        "description": "Not found",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Not Found",
+                                            "status": 404,
+                                            "detail": "The subscription does not exist.",
+                                            "instance": "/api/v1/subscriptions/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "The request did not come through the gateway with a valid token",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Missing X-User-Id": {
+                                        "description": "Missing X-User-Id",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Unauthorized",
+                                            "status": 401,
+                                            "detail": "The request has no valid X-User-Id header. Call this endpoint through the API gateway with a valid token.",
+                                            "instance": "/api/v1/subscriptions/plans"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The signed-in user is not an administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Resident": {
+                                        "description": "Resident",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Forbidden",
+                                            "status": 403,
+                                            "detail": "Only an administrator can manage subscriptions and payments.",
+                                            "instance": "/api/v1/subscriptions/plans"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/subscriptions/{subscriptionId}/payments": {
+            "get": {
+                "tags": [
+                    "Subscriptions"
+                ],
+                "summary": "List the payments of a subscription",
+                "description": "US07. Every payment attempt of the subscription, approved or rejected, newest first. Call it through the API gateway with 'Authorization: Bearer <token>' of an administrator; the gateway sets X-User-Id and X-Role.",
+                "operationId": "listPayments",
+                "parameters": [
+                    {
+                        "name": "subscriptionId",
+                        "in": "path",
+                        "description": "Id of the subscription",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "example": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+                    },
+                    {
+                        "name": "X-User-Id",
+                        "in": "header",
+                        "description": "Id of the signed-in administrator, set by the API gateway from the token; clients do not send it",
+                        "required": true,
+                        "example": "7d3c5b1e-2f4a-4c8e-9b6d-1a2b3c4d5e6f"
+                    },
+                    {
+                        "name": "X-Role",
+                        "in": "header",
+                        "description": "Role of the signed-in user, set by the API gateway from the token; it must be ADMINISTRATOR",
+                        "required": true,
+                        "example": "ADMINISTRATOR"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The payments",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/PaymentResponse"
+                                    }
+                                },
+                                "examples": {
+                                    "One payment": {
+                                        "description": "One payment",
+                                        "value": [
+                                            {
+                                                "id": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+                                                "subscriptionId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+                                                "amount": 199.0,
+                                                "currency": "PEN",
+                                                "status": "APPROVED",
+                                                "provider": "MERCADOPAGO",
+                                                "providerPaymentId": "1325438765",
+                                                "paymentMethod": "visa",
+                                                "paidAt": "2026-11-21T15:05:00Z"
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The subscription does not exist or belongs to another administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Not found": {
+                                        "description": "Not found",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Not Found",
+                                            "status": 404,
+                                            "detail": "The subscription does not exist.",
+                                            "instance": "/api/v1/subscriptions/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "The request did not come through the gateway with a valid token",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Missing X-User-Id": {
+                                        "description": "Missing X-User-Id",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Unauthorized",
+                                            "status": 401,
+                                            "detail": "The request has no valid X-User-Id header. Call this endpoint through the API gateway with a valid token.",
+                                            "instance": "/api/v1/subscriptions/plans"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The signed-in user is not an administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Resident": {
+                                        "description": "Resident",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Forbidden",
+                                            "status": 403,
+                                            "detail": "Only an administrator can manage subscriptions and payments.",
+                                            "instance": "/api/v1/subscriptions/plans"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/subscriptions/plans": {
+            "get": {
+                "tags": [
+                    "Subscriptions"
+                ],
+                "summary": "List the subscription plans",
+                "description": "US05. The plans an administrator can choose for a building, cheapest first. Call it through the API gateway with 'Authorization: Bearer <token>' of an administrator; the gateway sets X-User-Id and X-Role.",
+                "operationId": "listPlans",
+                "parameters": [
+                    {
+                        "name": "X-User-Id",
+                        "in": "header",
+                        "description": "Id of the signed-in administrator, set by the API gateway from the token; clients do not send it",
+                        "required": true,
+                        "example": "7d3c5b1e-2f4a-4c8e-9b6d-1a2b3c4d5e6f"
+                    },
+                    {
+                        "name": "X-Role",
+                        "in": "header",
+                        "description": "Role of the signed-in user, set by the API gateway from the token; it must be ADMINISTRATOR",
+                        "required": true,
+                        "example": "ADMINISTRATOR"
+                    }
+                ],
+                "responses": {
+                    "401": {
+                        "description": "The request did not come through the gateway with a valid token",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Missing X-User-Id": {
+                                        "description": "Missing X-User-Id",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Unauthorized",
+                                            "status": 401,
+                                            "detail": "The request has no valid X-User-Id header. Call this endpoint through the API gateway with a valid token.",
+                                            "instance": "/api/v1/subscriptions/plans"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The signed-in user is not an administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Resident": {
+                                        "description": "Resident",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Forbidden",
+                                            "status": 403,
+                                            "detail": "Only an administrator can manage subscriptions and payments.",
+                                            "instance": "/api/v1/subscriptions/plans"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "200": {
+                        "description": "The plans",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/PlanResponse"
+                                    }
+                                },
+                                "examples": {
+                                    "Two plans": {
+                                        "description": "Two plans",
+                                        "value": [
+                                            {
+                                                "id": "0b5c0f3e-4c5a-4f0e-9a51-2a6f2f7b1001",
+                                                "code": "MONTHLY",
+                                                "name": "Plan mensual",
+                                                "billingCycle": "MONTHLY",
+                                                "price": 199.0,
+                                                "currency": "PEN",
+                                                "sensorLimit": 10
+                                            },
+                                            {
+                                                "id": "0b5c0f3e-4c5a-4f0e-9a51-2a6f2f7b1002",
+                                                "code": "ANNUAL",
+                                                "name": "Plan anual",
+                                                "billingCycle": "ANNUAL",
+                                                "price": 1990.0,
+                                                "currency": "PEN",
+                                                "sensorLimit": 10
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/subscriptions/health": {
             "get": {
                 "tags": [
@@ -52,6 +1073,292 @@
     },
     "components": {
         "schemas": {
+            "ChooseSubscriptionRequest": {
+                "type": "object",
+                "description": "The plan chosen for a building",
+                "properties": {
+                    "buildingId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id of the building in the Building service",
+                        "example": "3f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+                    },
+                    "planCode": {
+                        "type": "string",
+                        "description": "Code of the plan",
+                        "enum": [
+                            "MONTHLY",
+                            "ANNUAL"
+                        ],
+                        "example": "MONTHLY",
+                        "maxLength": 20,
+                        "minLength": 0
+                    }
+                },
+                "required": [
+                    "buildingId",
+                    "planCode"
+                ]
+            },
+            "PlanResponse": {
+                "type": "object",
+                "description": "A subscription plan",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id of the plan",
+                        "example": "0b5c0f3e-4c5a-4f0e-9a51-2a6f2f7b1001"
+                    },
+                    "code": {
+                        "type": "string",
+                        "description": "Code used to choose the plan",
+                        "example": "MONTHLY"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "Name shown to the administrator",
+                        "example": "Plan mensual"
+                    },
+                    "billingCycle": {
+                        "type": "string",
+                        "description": "How often the plan is paid",
+                        "enum": [
+                            "MONTHLY",
+                            "ANNUAL"
+                        ],
+                        "example": "MONTHLY"
+                    },
+                    "price": {
+                        "type": "number",
+                        "description": "Price of one cycle in the plan currency, IGV included",
+                        "example": 199.0
+                    },
+                    "currency": {
+                        "type": "string",
+                        "description": "ISO 4217 currency of the price",
+                        "example": "PEN"
+                    },
+                    "sensorLimit": {
+                        "type": "integer",
+                        "format": "int32",
+                        "description": "Maximum number of sensors of the building",
+                        "example": 20
+                    }
+                }
+            },
+            "SubscriptionResponse": {
+                "type": "object",
+                "description": "The subscription of a building",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id of the subscription",
+                        "example": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+                    },
+                    "buildingId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id of the building",
+                        "example": "3f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+                    },
+                    "plan": {
+                        "$ref": "#/components/schemas/PlanResponse"
+                    },
+                    "status": {
+                        "type": "string",
+                        "description": "Status as of now: an active subscription past its expiry is EXPIRED",
+                        "enum": [
+                            "PENDING_PAYMENT",
+                            "ACTIVE",
+                            "EXPIRED",
+                            "CANCELLED"
+                        ],
+                        "example": "ACTIVE"
+                    },
+                    "startsAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When the current period started; null until the first approved payment",
+                        "example": "2026-11-21T15:05:00Z"
+                    },
+                    "expiresAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When the subscription expires; null until the first approved payment",
+                        "example": "2026-12-21T15:05:00Z"
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When the plan was chosen",
+                        "example": "2026-11-21T15:00:00Z"
+                    }
+                }
+            },
+            "ProblemDetail": {
+                "type": "object",
+                "properties": {
+                    "type": {
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "detail": {
+                        "type": "string"
+                    },
+                    "instance": {
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "properties": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    }
+                }
+            },
+            "CheckoutResponse": {
+                "type": "object",
+                "description": "The checkout page where the administrator pays the subscription",
+                "properties": {
+                    "checkoutId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id of the checkout; Mercado Pago returns it as external_reference",
+                        "example": "5c8e1d2a-3b4f-4a6c-9d7e-0f1a2b3c4d5e"
+                    },
+                    "checkoutUrl": {
+                        "type": "string",
+                        "description": "Page of the payment provider; the frontend redirects the browser to it",
+                        "example": "https://sandbox.mercadopago.com.pe/checkout/v1/redirect?pref_id=123456789-abcd"
+                    },
+                    "amount": {
+                        "type": "number",
+                        "description": "Price of the plan, IGV included, taken from the database",
+                        "example": 199.0
+                    },
+                    "currency": {
+                        "type": "string",
+                        "description": "ISO 4217 currency",
+                        "example": "PEN"
+                    },
+                    "expiresAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When the page stops accepting payments",
+                        "example": "2026-11-29T15:30:00Z"
+                    }
+                }
+            },
+            "ConfirmPaymentRequest": {
+                "type": "object",
+                "description": "The payment id the provider put in the return URL (payment_id). The status of that URL is not trusted: Billing reads the payment from the provider",
+                "properties": {
+                    "paymentId": {
+                        "type": "string",
+                        "description": "payment_id of the return URL",
+                        "example": 1325438765,
+                        "minLength": 1,
+                        "pattern": "[A-Za-z0-9_-]{1,64}"
+                    }
+                },
+                "required": [
+                    "paymentId"
+                ]
+            },
+            "PaymentConfirmationResponse": {
+                "type": "object",
+                "description": "What Billing found when it read the payment from the provider",
+                "properties": {
+                    "status": {
+                        "type": "string",
+                        "description": "APPROVED: the subscription is active; REJECTED: recorded, nothing else changed; PENDING: not stored yet, confirm again later",
+                        "enum": [
+                            "APPROVED",
+                            "REJECTED",
+                            "PENDING"
+                        ],
+                        "example": "APPROVED"
+                    },
+                    "payment": {
+                        "$ref": "#/components/schemas/PaymentResponse",
+                        "description": "The stored payment; null when PENDING"
+                    },
+                    "subscription": {
+                        "$ref": "#/components/schemas/SubscriptionResponse",
+                        "description": "The subscription after the payment"
+                    }
+                }
+            },
+            "PaymentResponse": {
+                "type": "object",
+                "description": "A payment confirmed by the provider. There is no card data",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id of the payment in Billing",
+                        "example": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+                    },
+                    "subscriptionId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id of the subscription paid",
+                        "example": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+                    },
+                    "amount": {
+                        "type": "number",
+                        "description": "Amount paid, IGV included",
+                        "example": 199.0
+                    },
+                    "currency": {
+                        "type": "string",
+                        "description": "ISO 4217 currency",
+                        "example": "PEN"
+                    },
+                    "status": {
+                        "type": "string",
+                        "description": "Outcome reported by the provider",
+                        "enum": [
+                            "APPROVED",
+                            "REJECTED"
+                        ],
+                        "example": "APPROVED"
+                    },
+                    "provider": {
+                        "type": "string",
+                        "description": "Who took the payment",
+                        "enum": [
+                            "FAKE",
+                            "MERCADOPAGO"
+                        ],
+                        "example": "MERCADOPAGO"
+                    },
+                    "providerPaymentId": {
+                        "type": "string",
+                        "description": "Id of the payment at the provider",
+                        "example": 1325438765
+                    },
+                    "paymentMethod": {
+                        "type": "string",
+                        "description": "Payment method reported by the provider, if any",
+                        "example": "visa"
+                    },
+                    "paidAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When Billing confirmed the payment",
+                        "example": "2026-11-21T15:05:00Z"
+                    }
+                }
+            },
             "HealthResponse": {
                 "type": "object",
                 "description": "Liveness information of the service",

@@ -4,6 +4,87 @@ server:
 spring:
   application:
     name: rumi-billing-service
+  web:
+    # Error messages are always in English, whatever the locale of the server or the client.
+    locale: en
+    locale-resolver: fixed
+  datasource:
+    url: ${BILLING_DB_URL:jdbc:postgresql://localhost:5432/billingdb}
+    username: ${BILLING_DB_USERNAME:postgres}
+    password: ${BILLING_DB_PASSWORD:postgres}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        # Instants are stored in UTC as plain TIMESTAMP columns.
+        jdbc:
+          time_zone: UTC
+        type:
+          preferred_instant_jdbc_type: TIMESTAMP
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    # Explicit timeout: a broker that is down fails a connection attempt in 3 s instead of the 60 s of Spring, so
+    # the outbox relay (or the publisher) backs off at once and nothing waits for it.
+    connection-timeout: 3s
+    # The outbox relay waits for the broker to confirm each event; an event that no queue receives
+    # comes back (mandatory) and stays in the outbox until a consumer has bound its queue.
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+    listener:
+      simple:
+        # A failing message is retried a few times (for example, the database is briefly down); after that,
+        # or at once for a message that cannot be applied, it goes to the dead letter queue.
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2
+
+rumi:
+  messaging:
+    # true: the outbox relay publishes to RabbitMQ; false: it only logs the events (dev profile).
+    enabled: ${MESSAGING_ENABLED:true}
+  outbox:
+    relay:
+      enabled: ${OUTBOX_RELAY_ENABLED:true}
+      interval: ${OUTBOX_RELAY_INTERVAL:PT2S}
+      batch-size: 50
+      max-attempts: 10
+      initial-backoff: PT5S
+      max-backoff: PT10M
+      publish-timeout: PT5S
+    cleanup:
+      # Published and failed events are kept this long, then deleted every day at 03:00 (server time).
+      retention: ${OUTBOX_RETENTION:P7D}
+      cron: "0 0 3 * * *"
+  # Payments (README, "Integración con Mercado Pago"). Billing never receives card data: the buyer pays on the
+  # checkout page of the provider and Billing reads the payment back from it.
+  payments:
+    # fake (default, also when empty: nothing is charged) or mercadopago (Checkout Pro).
+    provider: ${PAYMENTS_PROVIDER:fake}
+    # The buyer comes back to <frontend-base-url>/building/<building id>/billing/result.
+    frontend-base-url: ${FRONTEND_BASE_URL:http://localhost:4200}
+    # How long a checkout page accepts payments; another request in that time reuses it.
+    checkout-ttl: PT30M
+    mercadopago:
+      # Access token of the seller; only from the environment, never in a file. Test credentials for the demo.
+      access-token: ${MERCADOPAGO_ACCESS_TOKEN:}
+      # sandbox (sandbox_init_point) or production (init_point).
+      checkout-url: ${MERCADOPAGO_CHECKOUT_URL:sandbox}
+      # Send the buyer back at once after an approved payment. true or false wins; not set (or empty), it is on only
+      # when frontend-base-url is a public HTTPS URL: Mercado Pago rejects localhost with auto_return.
+      auto-return: ${MERCADOPAGO_AUTO_RETURN:}
+      statement-descriptor: RUMI
+      connect-timeout: 3s
+      read-timeout: 10s
 
 springdoc:
   api-docs:
