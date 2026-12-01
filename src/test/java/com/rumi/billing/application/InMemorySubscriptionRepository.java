@@ -1,5 +1,7 @@
 package com.rumi.billing.application;
 
+import java.util.List;
+import java.util.Comparator;
 import com.rumi.billing.domain.model.Payment;
 import com.rumi.billing.domain.model.PaymentProvider;
 import com.rumi.billing.domain.model.Subscription;
@@ -30,6 +32,15 @@ public class InMemorySubscriptionRepository implements SubscriptionRepository {
     @Override
     public Optional<Subscription> findById(UUID id) {
         return Optional.ofNullable(subscriptions.get(id)).map(InMemorySubscriptionRepository::copy);
+    }
+
+    @Override
+    public List<Subscription> findByBuildingId(UUID buildingId) {
+        return subscriptions.values().stream()
+                .filter(subscription -> subscription.getBuildingId().equals(buildingId))
+                .sorted(Comparator.comparing(Subscription::getCreatedAt).reversed())
+                .map(InMemorySubscriptionRepository::copy)
+                .toList();
     }
 
     @Override

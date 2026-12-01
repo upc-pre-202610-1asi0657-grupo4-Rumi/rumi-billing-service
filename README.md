@@ -36,13 +36,14 @@ The service checks them again (defence in depth): a missing or malformed `X-User
 |---|---|---|---|---|---|---|
 | GET | `/api/v1/subscriptions/plans` | List the subscription plans | none | `200` `PlanResponse[]` | US05 | implemented |
 | POST | `/api/v1/subscriptions` | Choose a plan for a building | `ChooseSubscriptionRequest` | `201` `SubscriptionResponse` + `Location` | US05 | implemented |
+| GET | `/api/v1/subscriptions?buildingId={id}` | List the subscriptions of a building, newest first | none | `200` `SubscriptionResponse[]` | US07 | implemented |
 | GET | `/api/v1/subscriptions/{subscriptionId}` | Read a subscription: plan, status, expiry | none | `200` `SubscriptionResponse` | US07 | implemented |
 | GET | `/api/v1/subscriptions/{subscriptionId}/payments` | List the payments of a subscription, newest first | none | `200` `PaymentResponse[]` | US07 | implemented |
 | POST | `/api/v1/subscriptions/{subscriptionId}/checkout` | Create (or reuse) the Checkout Pro page to pay the subscription | none | `201` / `200` `CheckoutResponse` | US24 | implemented |
 | POST | `/api/v1/subscriptions/{subscriptionId}/checkout/confirm` | Confirm the payment the administrator comes back with | `ConfirmPaymentRequest` | `200` / `202` `PaymentConfirmationResponse` | US24 | implemented |
 | GET | `/api/v1/subscriptions/health` | Check that the service is running | none | `200` `HealthResponse` | none | skeleton |
 
-Implemented functional endpoints: 6. Skeleton endpoints: 1. `POST /api/v1/payments` (card data) was removed.
+Implemented functional endpoints: 7. Skeleton endpoints: 1. `POST /api/v1/payments` (card data) was removed.
 
 ### Plans (US05)
 
@@ -108,6 +109,12 @@ Location: /api/v1/subscriptions/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
   moment and the new subscription is created.
 
 ### Subscription status and payment history (US07)
+
+`GET /api/v1/subscriptions?buildingId={id}` lists every subscription of the building, the open one first, then its
+history (expired or cancelled), each with its status as of now. The frontend uses it to find the subscription again
+after signing in or in a new tab. Any administrator of the building (in its token) reads them, not only the one who
+chose the plan; a building not in the token gets `403` before anything is read, and a building that never chose a
+plan gets `[]`. `buildingId` missing or not a UUID: `400`.
 
 `GET /api/v1/subscriptions/{subscriptionId}` answers the `SubscriptionResponse` above with `status`, `startsAt` and
 `expiresAt`. `GET .../payments` lists every attempt, approved or rejected, newest first:

@@ -1,5 +1,6 @@
 package com.rumi.billing.domain.repository;
 
+import java.util.List;
 import com.rumi.billing.domain.model.Payment;
 import com.rumi.billing.domain.model.PaymentProvider;
 import com.rumi.billing.domain.model.Subscription;
@@ -13,6 +14,9 @@ import java.util.UUID;
 public interface SubscriptionRepository {
 
     Optional<Subscription> findById(UUID id);
+
+    /** Every subscription of the building, the open one and its history, newest first. */
+    List<Subscription> findByBuildingId(UUID buildingId);
 
     /**
      * Loads the subscription and locks its row until the transaction ends, so that two payments of the same

@@ -1,5 +1,6 @@
 package com.rumi.billing.infrastructure.web;
 
+import com.rumi.billing.application.BuildingAccessDeniedException;
 import com.rumi.billing.application.BillingApplicationService;
 import com.rumi.billing.application.BuildingAlreadySubscribedException;
 import com.rumi.billing.application.PlanNotFoundException;
@@ -122,6 +123,32 @@ class SubscriptionControllerTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.status").value(409))
                 .andExpect(jsonPath("$.detail").value(BuildingAlreadySubscribedException.MESSAGE));
+    }
+
+    @Test
+    void listsTheSubscriptionsOfABuilding() throws Exception {
+        when(billingService.listSubscriptions(WebFixtures.ADMINISTRATOR, BUILDING_ID))
+                .thenReturn(List.of(new SubscriptionDetails(WebFixtures.active(), SubscriptionStatus.ACTIVE)));
+
+        mockMvc.perform(asAdministrator(get(SUBSCRIPTIONS).param("buildingId", BUILDING_ID.toString())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(SUBSCRIPTION_ID.toString()))
+                .andExpect(jsonPath("$[0].buildingId").value(BUILDING_ID.toString()))
+                .andExpect(jsonPath("$[0].status").value("ACTIVE"));
+    }
+
+    @Test
+    void listingNeedsABuildingAndRefusesAnotherOne() throws Exception {
+        mockMvc.perform(asAdministrator(get(SUBSCRIPTIONS))).andExpect(status().isBadRequest());
+        mockMvc.perform(asAdministrator(get(SUBSCRIPTIONS).param("buildingId", "not-a-uuid")))
+                .andExpect(status().isBadRequest());
+        UUID other = UUID.randomUUID();
+        when(billingService.listSubscriptions(WebFixtures.ADMINISTRATOR, other))
+                .thenThrow(new BuildingAccessDeniedException());
+        mockMvc.perform(asAdministrator(get(SUBSCRIPTIONS).param("buildingId", other.toString())))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(SUBSCRIPTIONS).param("buildingId", BUILDING_ID.toString()))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
