@@ -85,6 +85,12 @@ rumi:
       statement-descriptor: RUMI
       connect-timeout: 3s
       read-timeout: 10s
+    # Signed webhook of Mercado Pago (POST /api/v1/payments/webhooks/mercadopago). The secret of the Webhooks section of
+    # the application in Mercado Pago; only from the environment. Without it every notification is refused (401).
+    webhook:
+      secret: ${MERCADOPAGO_WEBHOOK_SECRET:}
+      # Notifications signed longer ago than this are refused (replays).
+      tolerance: PT5M
 
 springdoc:
   api-docs:
