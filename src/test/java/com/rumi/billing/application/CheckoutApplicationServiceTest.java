@@ -300,6 +300,73 @@ class CheckoutApplicationServiceTest {
                 .hasMessage(SubscriptionNotPayableException.REPLACED);
     }
 
+    @Test
+    void aNotifiedApprovedPaymentActivatesTheSubscriptionWithoutAnAdministrator() {
+        Checkout checkout = service.createCheckout(ADMINISTRATOR, subscription.getId()).checkout();
+        gateway.reports("5001", ProviderPayment.Status.APPROVED, "199.00", "PEN", checkout.getId().toString());
+
+        Optional<PaymentConfirmation> confirmation = service.confirmNotified("5001");
+
+        assertThat(confirmation).hasValueSatisfying(applied -> {
+            assertThat(applied.outcome()).isEqualTo(PaymentConfirmation.Outcome.APPROVED);
+            assertThat(applied.created()).isTrue();
+        });
+        assertThat(subscriptions.stored(subscription.getId()).getStatus()).isEqualTo(SubscriptionStatus.ACTIVE);
+        assertThat(checkouts.findById(checkout.getId()).orElseThrow().getStatus()).isEqualTo(Checkout.Status.PAID);
+    }
+
+    @Test
+    void aPaymentNotifiedTwiceAndConfirmedByTheBuyerIsAppliedOnce() {
+        Checkout checkout = service.createCheckout(ADMINISTRATOR, subscription.getId()).checkout();
+        gateway.reports("5002", ProviderPayment.Status.APPROVED, "199.00", "PEN", checkout.getId().toString());
+        service.confirmNotified("5002");
+        Optional<Instant> expiry = subscriptions.stored(subscription.getId()).getExpiresAt();
+
+        Optional<PaymentConfirmation> again = service.confirmNotified("5002");
+        PaymentConfirmation buyer = service.confirm(ADMINISTRATOR, subscription.getId(), "5002");
+
+        assertThat(again).hasValueSatisfying(applied -> assertThat(applied.created()).isFalse());
+        assertThat(buyer.created()).isFalse();
+        assertThat(subscriptions.stored(subscription.getId()).getPayments()).hasSize(1);
+        assertThat(subscriptions.stored(subscription.getId()).getExpiresAt()).isEqualTo(expiry);
+        assertThat(outbox.of(PaymentRecorded.class)).as("announced once").hasSize(1);
+        assertThat(outbox.of(SubscriptionChanged.class)).as("announced once").hasSize(1);
+    }
+
+    @Test
+    void aNotifiedPendingOrRefundedPaymentStoresNothing() {
+        Checkout checkout = service.createCheckout(ADMINISTRATOR, subscription.getId()).checkout();
+        gateway.reports("5003", ProviderPayment.Status.PENDING, "199.00", "PEN", checkout.getId().toString());
+        gateway.reports("5004", ProviderPayment.Status.OTHER, "199.00", "PEN", checkout.getId().toString());
+
+        assertThat(service.confirmNotified("5003")).isEmpty();
+        assertThat(service.confirmNotified("5004")).isEmpty();
+        assertThat(subscriptions.stored(subscription.getId()).getPayments()).isEmpty();
+    }
+
+    @Test
+    void aNotifiedPaymentThatIsNotOfACheckoutOfRumiOrDoesNotMatchIsIgnored() {
+        Checkout checkout = service.createCheckout(ADMINISTRATOR, subscription.getId()).checkout();
+        gateway.reports("5005", ProviderPayment.Status.APPROVED, "199.00", "PEN", "not-a-checkout");
+        gateway.reports("5006", ProviderPayment.Status.APPROVED, "199.00", "PEN", UUID.randomUUID().toString());
+        gateway.reports("5007", ProviderPayment.Status.APPROVED, "1.00", "PEN", checkout.getId().toString());
+
+        assertThat(service.confirmNotified("5005")).isEmpty();
+        assertThat(service.confirmNotified("5006")).isEmpty();
+        assertThat(service.confirmNotified("5007")).as("another amount").isEmpty();
+        assertThat(subscriptions.stored(subscription.getId()).getStatus())
+                .isEqualTo(SubscriptionStatus.PENDING_PAYMENT);
+        assertThat(outbox.events).isEmpty();
+    }
+
+    @Test
+    void aNotifiedPaymentThatTheProviderDoesNotKnowOrAMalformedIdIsRejected() {
+        assertThatThrownBy(() -> service.confirmNotified("999"))
+                .isInstanceOf(ProviderPaymentNotFoundException.class);
+        assertThatThrownBy(() -> service.confirmNotified("../../v1/users"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     /** A provider whose payments the test scripts; its checkout pages are https://checkout.test/<checkout id>. */
     private static final class ScriptedGateway implements PaymentGateway {
 

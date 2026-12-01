@@ -26,6 +26,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
@@ -42,6 +43,10 @@ import java.util.regex.Pattern;
  *       rejected one is recorded; a pending one is not stored (the frontend confirms again later).</li>
  * </ul>
  * The calls to the provider run outside the database transactions, which only hold the rows they change.
+ * <p>
+ * The signed webhook of Mercado Pago ({@link #confirmNotified(String)}) applies the same confirmation without an
+ * administrator: it covers payments that go from pending to approved later and buyers who close the tab before
+ * coming back to Rumi. Its subscription is the one of the checkout in the external reference of the payment.
  */
 public class CheckoutApplicationService {
 
@@ -130,7 +135,7 @@ public class CheckoutApplicationService {
             throw new CheckoutMismatchException();
         }
         try {
-            return transactions.execute(status -> apply(administrator, subscriptionId, provider, payment));
+            return transactions.execute(status -> apply(administrator::administers, subscriptionId, provider, payment));
         } catch (DataIntegrityViolationException concurrentConfirmation) {
             // Another request stored the same payment first: answer with it.
             return transactions.execute(status ->
@@ -139,10 +144,54 @@ public class CheckoutApplicationService {
         }
     }
 
-    private PaymentConfirmation apply(AdministratorContext administrator, UUID subscriptionId,
+    /**
+     * Applies a payment that Mercado Pago notified through the signed webhook (the signature is checked by the web
+     * layer). It reads the payment from the provider, finds its checkout by the external reference and confirms it
+     * exactly like {@link #confirm}: the same payment notified twice is applied once.
+     *
+     * @return the confirmation, or empty when there is nothing to apply: the payment is pending, refunded, or does
+     *         not belong to a payable checkout of Rumi (the notification is acknowledged and ignored)
+     * @throws ProviderPaymentNotFoundException when the provider does not know the payment
+     */
+    public Optional<PaymentConfirmation> confirmNotified(String providerPaymentId) {
+        if (providerPaymentId == null || !PROVIDER_PAYMENT_ID.matcher(providerPaymentId).matches()) {
+            throw new IllegalArgumentException("The payment id is not valid");
+        }
+        PaymentProvider provider = gateway.provider();
+        ProviderPayment payment = gateway.findPayment(providerPaymentId)
+                .orElseThrow(ProviderPaymentNotFoundException::new);
+        if (payment.status() == ProviderPayment.Status.PENDING || payment.status() == ProviderPayment.Status.OTHER) {
+            LOGGER.info("Notified payment {} of {} is {}: nothing to apply", providerPaymentId, provider,
+                    payment.status());
+            return Optional.empty();
+        }
+        Optional<UUID> subscriptionId = parse(payment.externalReference())
+                .flatMap(checkoutId -> transactions.execute(status -> checkouts.findById(checkoutId)))
+                .filter(checkout -> checkout.getProvider() == provider)
+                .map(Checkout::getSubscriptionId);
+        if (subscriptionId.isEmpty()) {
+            LOGGER.warn("Notified payment {} of {} does not reference a checkout of Rumi", providerPaymentId,
+                    provider);
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(transactions.execute(status ->
+                    apply(anyBuilding -> true, subscriptionId.get(), provider, payment)));
+        } catch (DataIntegrityViolationException concurrentConfirmation) {
+            // The return of the buyer (confirm) stored the same payment first: nothing else to do.
+            return transactions.execute(status -> subscriptions.findById(subscriptionId.get())
+                    .flatMap(subscription -> storedConfirmation(subscription, provider, providerPaymentId)));
+        } catch (CheckoutMismatchException | SubscriptionNotPayableException | SubscriptionNotFoundException ignored) {
+            LOGGER.warn("Notified payment {} of {} cannot be applied to subscription {}: {}", providerPaymentId,
+                    provider, subscriptionId.get(), ignored.getClass().getSimpleName());
+            return Optional.empty();
+        }
+    }
+
+    private PaymentConfirmation apply(Predicate<UUID> canAccessBuilding, UUID subscriptionId,
                                       PaymentProvider provider, ProviderPayment reported) {
         Subscription subscription = subscriptions.findByIdForUpdate(subscriptionId)
-                .filter(found -> administrator.administers(found.getBuildingId()))
+                .filter(found -> canAccessBuilding.test(found.getBuildingId()))
                 .orElseThrow(SubscriptionNotFoundException::new);
         Optional<PaymentConfirmation> stored = storedConfirmation(subscription, provider, reported.id());
         if (stored.isPresent()) {
