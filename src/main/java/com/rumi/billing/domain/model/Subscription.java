@@ -114,6 +114,27 @@ public final class Subscription {
         payments.add(payment);
     }
 
+    /** Extends a currently active period; corrections cannot shorten or revive an expired/cancelled subscription. */
+    public void extendExpiry(Instant newExpiresAt, Instant now) {
+        Objects.requireNonNull(newExpiresAt, "New expiry is required");
+        Objects.requireNonNull(now, "Current time is required");
+        if (status != SubscriptionStatus.ACTIVE || expiresAt == null) {
+            throw new IllegalStateException("Only an active subscription can have its expiry extended");
+        }
+        if (!newExpiresAt.isAfter(expiresAt) || !newExpiresAt.isAfter(now)) {
+            throw new IllegalArgumentException("New expiry must be after the current expiry and now");
+        }
+        expiresAt = newExpiresAt;
+    }
+
+    /** Cancels a pending or active subscription; the caller records the platform actor and reason in the outbox. */
+    public void cancelByPlatform() {
+        if (status != SubscriptionStatus.PENDING_PAYMENT && status != SubscriptionStatus.ACTIVE) {
+            throw new IllegalStateException("Only a pending or active subscription can be cancelled");
+        }
+        status = SubscriptionStatus.CANCELLED;
+    }
+
     public UUID getId() {
         return id;
     }

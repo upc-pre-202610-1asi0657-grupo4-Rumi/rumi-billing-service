@@ -13,5 +13,6 @@ public class WebConfiguration implements WebMvcConfigurer {
     public void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
         resolvers.add(new CurrentAdministratorIdArgumentResolver());
         resolvers.add(new CurrentAdministratorArgumentResolver());
+        resolvers.add(new CurrentPlatformActorArgumentResolver());
     }
 }

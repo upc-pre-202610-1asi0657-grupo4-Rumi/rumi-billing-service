@@ -6,7 +6,7 @@ Billing service of **Rumi**, the structural monitoring platform by Kuntur Labs.
 |---|---|
 | Bounded context | Billing |
 | Port | `8087` |
-| Gateway routes | `/api/v1/subscriptions/**`, `/api/v1/payments/**` (administrators only) |
+| Gateway routes | `/api/v1/subscriptions/**`, `/api/v1/payments/**` (building administrators); `/api/v1/platform/subscriptions/**` (platform staff) |
 | Payments | Mercado Pago Checkout Pro (hosted page); **no card data reaches Billing** |
 | Base package | `com.rumi.billing` |
 | Database | PostgreSQL `billingdb` (in-memory H2 with the `dev` profile) |
@@ -42,8 +42,27 @@ The service checks them again (defence in depth): a missing or malformed `X-User
 | POST | `/api/v1/subscriptions/{subscriptionId}/checkout` | Create (or reuse) the Checkout Pro page to pay the subscription | none | `201` / `200` `CheckoutResponse` | US24 | implemented |
 | POST | `/api/v1/subscriptions/{subscriptionId}/checkout/confirm` | Confirm the payment the administrator comes back with | `ConfirmPaymentRequest` | `200` / `202` `PaymentConfirmationResponse` | US24 | implemented |
 | GET | `/api/v1/subscriptions/health` | Check that the service is running | none | `200` `HealthResponse` | none | skeleton |
+| GET | `/api/v1/platform/subscriptions?status={status}&buildingId={id}&page=0&size=20` | Search subscriptions by current status and/or building | none | `200` paged `PlatformSubscriptionPageResponse` | T10d | implemented |
+| GET | `/api/v1/platform/subscriptions/{subscriptionId}` | Read a platform subscription and building directory details | none | `200` `PlatformSubscriptionResponse` | T10d | implemented |
+| PATCH | `/api/v1/platform/subscriptions/{subscriptionId}` | Extend expiry or cancel with an audited reason | `PlatformSubscriptionCorrectionRequest` | `200` `PlatformSubscriptionResponse` | T10d | implemented |
 
-Implemented functional endpoints: 7. Skeleton endpoints: 1. `POST /api/v1/payments` (card data) was removed.
+Platform subscription reads are available to `PLATFORM_ADMIN` and `PLATFORM_SUPPORT`; corrections require
+`PLATFORM_ADMIN`. The gateway derives `X-User-Id` and `X-Role` from the bearer token. A correction requires a reason
+between 10 and 500 characters. Extending sends `expiresAt` and must move an active subscription's expiry forward.
+Cancellation sends `cancel: true`, `confirm: true` and `confirmTarget` equal to the subscription id in the path.
+Successful corrections publish the updated `billing.subscription.changed` event via the transactional outbox with
+the actor, reason, correction type and previous expiry; IAM records it in the platform audit.
+
+```json
+PATCH /api/v1/platform/subscriptions/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
+{"reason":"Approved support ticket 1240","expiresAt":"2027-01-20T12:00:00Z"}
+
+PATCH /api/v1/platform/subscriptions/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
+{"reason":"Approved support ticket 1241","cancel":true,"confirm":true,
+ "confirmTarget":"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"}
+```
+
+Implemented functional endpoints: 10. Skeleton endpoints: 1. `POST /api/v1/payments` (card data) was removed.
 
 ### Plans (US05)
 
